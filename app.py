@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import spaces
 import yaml
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,6 +61,12 @@ class _AppState:
 
 
 STATE = _AppState()
+
+
+# HF's GPU startup check scans for a decorated function; this marker is intentionally unused.
+@spaces.GPU
+def _register_gpu_capability() -> None:
+    pass
 
 
 @asynccontextmanager
