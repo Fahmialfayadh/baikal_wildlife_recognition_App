@@ -346,3 +346,10 @@ async def predict(
         "frames": frames_payload,
         "latency_ms": latency_ms,
     }
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.environ.get("PORT", "7860"))
+    uvicorn.run(app, host="0.0.0.0", port=port)
