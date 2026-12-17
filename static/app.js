@@ -329,7 +329,27 @@ predictBtn.addEventListener("click", async () => {
   try {
     const resp = await fetch("/api/predict", { method: "POST", body: form });
     const payload = await resp.json();
-    if (!resp.ok) throw new Error(payload.detail || "Inferensi gagal dijalankan.");
+    if (!resp.ok) {
+      const detail = payload.detail || "Inferensi gagal dijalankan.";
+      const authAdvice = "Authenticate with a Hugging Face token for more quota";
+      const authAdviceIndex = detail.indexOf(authAdvice);
+      if (resp.status === 429 && authAdviceIndex >= 0) {
+        const quotaMessage = detail.slice(0, authAdviceIndex).trim();
+        loadingSkeleton.hidden = true;
+        const loginLink = document.createElement("a");
+        loginLink.href = "/login/huggingface?_target_url=/";
+        loginLink.target = "_blank";
+        loginLink.rel = "noopener";
+        loginLink.textContent = "Masuk dengan HF (opsional), lalu coba lagi";
+        errorBanner.replaceChildren(
+          document.createTextNode(`${quotaMessage} `),
+          loginLink,
+        );
+        errorBanner.hidden = false;
+        return;
+      }
+      throw new Error(detail);
+    }
     renderResults(payload);
   } catch (err) {
     loadingSkeleton.hidden = true;
