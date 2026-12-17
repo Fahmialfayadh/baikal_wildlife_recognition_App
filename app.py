@@ -21,7 +21,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from gradio.oauth import OAUTH_CLIENT_SECRET, require_oauth_token
+from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
+from gradio.utils import get_space
 from PIL import Image, ImageOps
 from spaces.zero.errors import ZeroGPUQuotaExceeded
 from spaces.zero import context as zerogpu_context
@@ -83,16 +84,6 @@ app = FastAPI(
     title="Baikal Wildlife Recognition API",
     version="1.0.0",
     lifespan=lifespan,
-)
-
-oauth_session_secret = hashlib.sha256(
-    f"{OAUTH_CLIENT_SECRET or ''}-v4".encode("utf-8")
-).hexdigest()
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=oauth_session_secret,
-    same_site="none",
-    https_only=True,
 )
 
 app.add_middleware(
@@ -406,6 +397,19 @@ with gr.Blocks() as demo:
     )
 
 app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
+
+if get_space() is not None:
+    attach_oauth(app)
+else:
+    oauth_session_secret = hashlib.sha256(
+        f"{OAUTH_CLIENT_SECRET or ''}-v4".encode("utf-8")
+    ).hexdigest()
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=oauth_session_secret,
+        same_site="none",
+        https_only=True,
+    )
 
 
 @app.post("/api/predict")
