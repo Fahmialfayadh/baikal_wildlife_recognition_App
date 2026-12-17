@@ -829,9 +829,9 @@ function formatPremise(text) {
       if (!match) return `<span class="premise-clause">${clause}</span>`;
       const [, feat, level] = match;
       const lvlLower = level.toLowerCase();
-      return `<span class="premise-clause"><span class="premise-feat">${feat}</span> <span class="premise-lvl premise-lvl-${lvlLower}">${level}</span></span>`;
+      return `<span class="premise-clause"><span class="premise-feat">${feat}</span><span class="premise-lvl premise-lvl-${lvlLower}">${level}</span></span>`;
     })
-    .join('<span class="premise-sep" aria-hidden="true">&middot;</span>');
+    .join("");
 }
 
 function formatConsequent(coeffs) {
@@ -847,7 +847,7 @@ function formatConsequent(coeffs) {
     const sign = val < 0 ? " &minus; " : " + ";
     expr += `${sign}${Math.abs(val).toFixed(3)}&thinsp;${sym}`;
   });
-  return `<div class="consequent-line"><span class="consequent-tag">THEN</span> <span class="math-expr consequent-math"><var>y</var><sub>r</sub> = ${expr}</span></div>`;
+  return `<div class="consequent-line"><span class="consequent-tag">THEN</span><span class="math-expr consequent-math"><var>y</var><sub>r</sub> = ${expr}</span></div>`;
 }
 
 function renderRulesTable() {
