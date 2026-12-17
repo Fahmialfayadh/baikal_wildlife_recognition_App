@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
+from spaces.zero.errors import ZeroGPUQuotaExceeded
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
@@ -425,16 +426,19 @@ async def predict(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return await run_in_threadpool(
-        run_gpu_prediction,
-        {
-            "files": image_payloads,
-            "routing_mode": routing_mode,
-            "aggregation_mode": aggregation_mode,
-            "lite_mode": lite_mode,
-            "boxes_json": boxes_json,
-        }
-    )
+    try:
+        return await run_in_threadpool(
+            run_gpu_prediction,
+            {
+                "files": image_payloads,
+                "routing_mode": routing_mode,
+                "aggregation_mode": aggregation_mode,
+                "lite_mode": lite_mode,
+                "boxes_json": boxes_json,
+            }
+        )
+    except ZeroGPUQuotaExceeded as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
 
 
 if __name__ == "__main__":
