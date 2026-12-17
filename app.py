@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import spaces
+import gradio as gr
 import yaml
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -63,12 +65,6 @@ class _AppState:
 STATE = _AppState()
 
 
-# HF's GPU startup check scans for a decorated function; this marker is intentionally unused.
-@spaces.GPU
-def _register_gpu_capability() -> None:
-    pass
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     default_lite = os.environ.get("BAIKAL_LITE_MODE", "0").strip() == "1"
@@ -115,22 +111,27 @@ def _parse_manual_boxes(
     try:
         raw = json.loads(boxes_json)
     except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail=f"boxes_json tidak valid: {exc}") from exc
+        raise ValueError(f"boxes_json tidak valid: {exc}") from exc
     if not isinstance(raw, list) or len(raw) != count:
-        raise HTTPException(status_code=400, detail="Panjang boxes_json harus sama dengan jumlah file.")
+        raise ValueError("Panjang boxes_json harus sama dengan jumlah file.")
 
     parsed: list[tuple[Box | None, float]] = []
     for item in raw:
         if item is None:
             parsed.append((None, 0.0))
             continue
-        box = Box(
-            float(item["x0"]),
-            float(item["y0"]),
-            float(item["x1"]),
-            float(item["y1"]),
-        )
-        conf = float(item.get("conf", 1.0))
+        if not isinstance(item, dict):
+            raise ValueError("Setiap kotak manual harus berupa objek atau null.")
+        try:
+            box = Box(
+                float(item["x0"]),
+                float(item["y0"]),
+                float(item["x1"]),
+                float(item["y1"]),
+            )
+            conf = float(item.get("conf", 1.0))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Kotak manual tidak valid: {exc}") from exc
         parsed.append((box if box.is_valid() else None, conf))
     return parsed
 
@@ -151,6 +152,7 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "models_loaded": bool(loaded_modes),
         "loaded_lite_modes": loaded_modes,
+        "device": bundle.device if bundle else None,
         "fuzzy_loaded": STATE.fuzzy_bundle is not None,
         "detector_available": bool(bundle and bundle.detector is not None),
         "classes": list(bundle.classes) if bundle else [],
@@ -226,42 +228,52 @@ async def pipeline_info() -> dict[str, Any]:
     }
 
 
-@app.post("/api/predict")
-async def predict(
-    files: list[UploadFile] = File(...),
-    routing_mode: str = Form("auto"),
-    aggregation_mode: str = Form("fuzzy"),
-    lite_mode: bool = Form(False),
-    boxes_json: str | None = Form(None),
-) -> dict[str, Any]:
-    if not files:
-        raise HTTPException(status_code=400, detail="Minimal satu gambar harus diunggah.")
+def _gpu_prediction_duration(payload: dict[str, Any]) -> int:
+    files = payload.get("files")
+    frame_count = len(files) if isinstance(files, list) else 1
+    return min(300, max(60, 30 + 15 * frame_count))
+
+
+@spaces.GPU(duration=_gpu_prediction_duration)
+def run_gpu_prediction(payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload prediksi harus berupa objek.")
+
+    routing_mode = payload.get("routing_mode")
+    aggregation_mode = payload.get("aggregation_mode")
+    lite_mode = payload.get("lite_mode")
+    boxes_json = payload.get("boxes_json")
+    file_payloads = payload.get("files")
+
     if routing_mode not in {"auto", "path_b", "manual"}:
-        raise HTTPException(status_code=400, detail=f"routing_mode tidak valid: {routing_mode}")
+        raise ValueError(f"routing_mode tidak valid: {routing_mode}")
     if aggregation_mode not in {"fuzzy", "simple"}:
-        raise HTTPException(status_code=400, detail=f"aggregation_mode tidak valid: {aggregation_mode}")
+        raise ValueError(f"aggregation_mode tidak valid: {aggregation_mode}")
+    if not isinstance(lite_mode, bool):
+        raise ValueError("lite_mode harus berupa boolean.")
+    if boxes_json is not None and not isinstance(boxes_json, str):
+        raise ValueError("boxes_json harus berupa teks atau null.")
+    if not isinstance(file_payloads, list) or not file_payloads:
+        raise ValueError("Minimal satu gambar harus diberikan untuk inference.")
 
     t0 = time.perf_counter()
     images: list[tuple[str, Image.Image]] = []
-    for upload in files:
-        raw_bytes = await upload.read()
-        if not raw_bytes:
-            continue
+    for frame_index, file_payload in enumerate(file_payloads, start=1):
+        if not isinstance(file_payload, dict):
+            raise ValueError("Data gambar harus berupa objek.")
+        filename = file_payload.get("filename")
+        image_base64 = file_payload.get("image_base64")
+        if not isinstance(filename, str) or not isinstance(image_base64, str):
+            raise ValueError("Nama file dan data gambar wajib tersedia.")
         try:
-            img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw_bytes))).convert("RGB")
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+            image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw_bytes))).convert("RGB")
         except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Gagal membaca gambar '{upload.filename}': {exc}",
-            ) from exc
-        images.append((upload.filename or f"frame_{len(images) + 1}.jpg", img))
-
-    if not images:
-        raise HTTPException(status_code=400, detail="Tidak ada berkas gambar valid yang terbaca.")
+            raise ValueError(f"Gagal membaca gambar '{filename}': {exc}") from exc
+        images.append((filename or f"frame_{frame_index}.jpg", image))
 
     manual_boxes = _parse_manual_boxes(boxes_json, len(images))
     bundle = STATE.get_model_bundle(lite_mode=lite_mode)
-
     stage3_res = predict_frames(
         images,
         bundle,
@@ -289,14 +301,16 @@ async def predict(
     for idx, frame in enumerate(stage3_res.frames):
         orig_img = images[idx][1]
         prep = frame.preprocessed
-
         model_votes = {
-            m_name: {
+            model_name: {
                 "pred_class": classes[int(probs.argmax())],
                 "confidence": float(probs.max()),
-                "probs": {cls_name: float(probs[c_i]) for c_i, cls_name in enumerate(classes)},
+                "probs": {
+                    class_name: float(probs[class_idx])
+                    for class_idx, class_name in enumerate(classes)
+                },
             }
-            for m_name, probs in frame.model_probs.items()
+            for model_name, probs in frame.model_probs.items()
         }
 
         frame_entry: dict[str, Any] = {
@@ -320,19 +334,18 @@ async def predict(
             "crop_data_url": _encode_preview_jpeg(prep.letterbox_384, max_side=512),
         }
         if fuzzy_res is not None:
-            f_det = fuzzy_res.frames[idx]
+            fuzzy_frame = fuzzy_res.frames[idx]
             frame_entry["fuzzy"] = {
-                "w_fuzzy": float(f_det.w_fuzzy),
-                "margin_dl": float(f_det.margin_dl),
-                "margin_xgb": float(f_det.margin_xgb),
-                "cosine_sim": float(f_det.cosine_sim),
-                "pred_class": f_det.pred_class,
-                "confidence": float(f_det.confidence),
+                "w_fuzzy": float(fuzzy_frame.w_fuzzy),
+                "margin_dl": float(fuzzy_frame.margin_dl),
+                "margin_xgb": float(fuzzy_frame.margin_xgb),
+                "cosine_sim": float(fuzzy_frame.cosine_sim),
+                "pred_class": fuzzy_frame.pred_class,
+                "confidence": float(fuzzy_frame.confidence),
             }
         frames_payload.append(frame_entry)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-
     return {
         "pred_class": fuzzy_res.pred_class if fuzzy_res else stage3_res.pred_class,
         "confidence": float(fuzzy_res.confidence if fuzzy_res else stage3_res.confidence),
@@ -356,6 +369,72 @@ async def predict(
         "frames": frames_payload,
         "latency_ms": latency_ms,
     }
+
+
+with gr.Blocks() as demo:
+    gpu_payload = gr.JSON(label="Inference payload")
+    gpu_result = gr.JSON(label="Inference result")
+    gr.Button("Run inference on ZeroGPU").click(
+        fn=run_gpu_prediction,
+        inputs=gpu_payload,
+        outputs=gpu_result,
+        api_name="predict",
+    )
+
+app = gr.mount_gradio_app(app, demo, path="/_gpu")
+
+
+@app.post("/api/predict")
+async def predict(
+    files: list[UploadFile] = File(...),
+    routing_mode: str = Form("auto"),
+    aggregation_mode: str = Form("fuzzy"),
+    lite_mode: bool = Form(False),
+    boxes_json: str | None = Form(None),
+) -> dict[str, Any]:
+    if not files:
+        raise HTTPException(status_code=400, detail="Minimal satu gambar harus diunggah.")
+    if routing_mode not in {"auto", "path_b", "manual"}:
+        raise HTTPException(status_code=400, detail=f"routing_mode tidak valid: {routing_mode}")
+    if aggregation_mode not in {"fuzzy", "simple"}:
+        raise HTTPException(status_code=400, detail=f"aggregation_mode tidak valid: {aggregation_mode}")
+
+    image_payloads: list[dict[str, str]] = []
+    for upload in files:
+        raw_bytes = await upload.read()
+        if not raw_bytes:
+            continue
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as image:
+                image.verify()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Gagal membaca gambar '{upload.filename}': {exc}",
+            ) from exc
+        image_payloads.append({
+            "filename": upload.filename or f"frame_{len(image_payloads) + 1}.jpg",
+            "image_base64": base64.b64encode(raw_bytes).decode("ascii"),
+        })
+
+    if not image_payloads:
+        raise HTTPException(status_code=400, detail="Tidak ada berkas gambar valid yang terbaca.")
+
+    try:
+        _parse_manual_boxes(boxes_json, len(image_payloads))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return await run_in_threadpool(
+        run_gpu_prediction,
+        {
+            "files": image_payloads,
+            "routing_mode": routing_mode,
+            "aggregation_mode": aggregation_mode,
+            "lite_mode": lite_mode,
+            "boxes_json": boxes_json,
+        }
+    )
 
 
 if __name__ == "__main__":

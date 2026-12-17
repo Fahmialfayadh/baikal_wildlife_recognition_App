@@ -1,5 +1,5 @@
-torch>=2.2
-torchvision>=0.17
+torch>=2.8.0
+torchvision>=0.23.0
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
@@ -17,3 +17,4 @@ ultralytics>=8.3
 opencv-python-headless>=4.9
 matplotlib>=3.8
 seaborn>=0.13
+gradio>=4.0

@@ -54,6 +54,8 @@ class ModelBundle:
 
 def _resolve_device(device: str) -> str:
     if device == "auto":
+        if os.environ.get("SPACES_ZERO_GPU", "").strip().lower() in {"1", "t", "true"}:
+            return "cuda"
         return "cuda" if torch.cuda.is_available() else "cpu"
     return device
 
