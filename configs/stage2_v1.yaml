@@ -1,0 +1,61 @@
+# Stage 2 modeling configuration (v1).
+#
+# Paths are resolved relative to BAIKAL_DATA_DIR unless absolute.
+preprocess_config: configs/preprocess_v1.yaml
+seed: 42
+
+# Fixed alphabetical order matching configs/preprocess_v1.yaml and persisted class_idx.
+classes:
+  - badger
+  - bear
+  - boar
+  - deer
+  - hare
+  - lynx
+  - no_animals
+  - wolf
+
+paths:
+  run_subdir: stage2_runs/v1
+  local_image_cache: /content/stage2_images
+
+m1_xgboost:
+  backbone: vit_base_patch14_dinov2.lvd142m
+  img_size: 378
+  pca_components: 128
+  sample_weight_power: 0.5
+  max_depth: 6
+  learning_rate: 0.05
+  n_estimators: 600
+  subsample: 0.8
+  colsample_bytree: 0.8
+  early_stopping_rounds: 30
+
+m2a_convnext:
+  backbone: convnextv2_tiny.fcmae_ft_in22k_in1k_384
+  img_size: 384
+  epochs: 12
+  freeze_backbone_epochs: 1
+  batch_size: 16
+  grad_accum_steps: 2
+  backbone_lr: 5.0e-5
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-2
+  dropout: 0.2
+  tau: 0.75
+  patience: 4
+
+m2b_dinov2:
+  backbone: vit_base_patch14_dinov2.lvd142m
+  img_size: 378
+  epochs: 10
+  freeze_backbone_epochs: 1
+  batch_size: 8
+  grad_accum_steps: 4
+  backbone_lr: 2.0e-5
+  head_lr: 5.0e-4
+  weight_decay: 1.0e-2
+  dropout: 0.2
+  tau: 0.75
+  patience: 4
+  grad_checkpointing: true

@@ -1,0 +1,52 @@
+# Preprocessing & materialization settings (v1).
+#
+# Paths are resolved relative to BAIKAL_DATA_DIR unless absolute.
+# Override the data root with: export BAIKAL_DATA_DIR=/content/drive/...
+seed: 42
+
+paths:
+  data_dir: ${BAIKAL_DATA_DIR}
+  manifest: stage0/manifest_splits.parquet
+  stage1: stage1_mdv6/stage1_hybrid_detections.parquet
+  # Final output directory is "<out_subdir>_<config_hash>".
+  out_subdir: preprocessed/v1
+  scratch: /content/prep_work
+
+# Fixed alphabetical order. Do not reorder: class_idx is persisted in artifacts.
+classes:
+  - badger
+  - bear
+  - boar
+  - deer
+  - hare
+  - lynx
+  - no_animals
+  - wolf
+
+geometry:
+  route_conf_floor: 0.15
+  path_a_margin: 0.18
+  path_b_bottom_strip: 0.10
+  output_size: 384
+  resize_mode:
+    path_a: letterbox
+    path_b: letterbox
+  pad_value: 114
+
+features:
+  # Sharpness and contrast are computed after resizing the shortest side.
+  sharpness_size: 256
+  # mean(|R-G| + |G-B| + |R-B|) / 3 < threshold => grayscale (IR) frame.
+  ir_saturation_threshold: 5.0
+
+encoding:
+  format: jpeg
+  quality: 92
+
+shards:
+  images_per_shard: 2000
+  hash: crc32
+
+runtime:
+  upload: true
+  upload_every_shards: 1
