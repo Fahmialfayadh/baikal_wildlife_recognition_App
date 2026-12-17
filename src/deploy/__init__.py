@@ -1,5 +1,6 @@
 """Deployment package for Streamlit inference (Stage 2+3 and KK TSK Fuzzy)."""
 
+from src.deploy.detector import AnimalDetector, DetectionOutcome
 from src.deploy.fuzzy_engine import (
     FuzzyBundle,
     FuzzyBurstResult,

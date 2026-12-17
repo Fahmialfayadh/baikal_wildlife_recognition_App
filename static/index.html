@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Baikal Wildlife Classification</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="ambient-top" aria-hidden="true"></div>
+
+  <main class="page">
+    <div class="top-corner">
+      <a class="github-link" href="https://github.com/Fahmialfayadh/baikal-wildlife-recognition" target="_blank" rel="noopener noreferrer" aria-label="Buka repositori GitHub">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+      </a>
+    </div>
+
+    <header class="hero">
+      <h1>Baikal Wildlife Recognition</h1>
+      <p>Klasifikasi burst kamera jebak untuk 8 spesies Baikal berbasis ensemble dual-path dan pembobotan reliabilitas TSK–AdaBoost.R2.</p>
+    </header>
+
+    <section id="studio" class="studio-shell" aria-label="Area unggah dan inferensi">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Pilih atau seret gambar burst kamera jebak">
+        <input id="fileInput" type="file" accept="image/*" multiple />
+        <div class="dropzone-title">Pilih atau seret frame burst</div>
+        <div class="dropzone-sub">Satu atau beberapa citra dalam satu peristiwa (JPG, PNG)</div>
+      </div>
+
+      <div id="uploadGallery" class="upload-gallery" hidden></div>
+
+      <div class="control-bar">
+        <div class="field">
+          <div class="field-label-row">
+            <span class="field-label">Deteksi</span>
+            <span class="info-wrap">
+              <button type="button" class="info-btn" aria-label="Informasi Deteksi" aria-expanded="false">?</button>
+              <span class="tooltip-popover" role="tooltip">
+                Otomatis menjalankan MegaDetector V6 untuk memotong area satwa (Path_A, ambang 0,15) dan merutekan sisanya ke Full-Frame (Path_B). Mode Full-Frame memproses seluruh citra tanpa detektor.
+              </span>
+            </span>
+          </div>
+          <div class="segmented" role="group" aria-label="Mode deteksi">
+            <button type="button" class="seg-btn" data-group="routing" data-value="auto" aria-pressed="true">Otomatis</button>
+            <button type="button" class="seg-btn" data-group="routing" data-value="path_b" aria-pressed="false">Full-Frame</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <span class="field-label">Agregasi Burst</span>
+            <span class="info-wrap">
+              <button type="button" class="info-btn" aria-label="Informasi Agregasi Burst" aria-expanded="false">?</button>
+              <span class="tooltip-popover" role="tooltip">
+                TSK–AdaBoost.R2 menimbang reliabilitas tiap frame melalui 18 star rules dan menghasilkan skor triage 0–100. Simple Avg merata-ratakan probabilitas terkalibrasi secara seragam.
+              </span>
+            </span>
+          </div>
+          <div class="segmented" role="group" aria-label="Metode agregasi">
+            <button type="button" class="seg-btn" data-group="aggregation" data-value="fuzzy" aria-pressed="true">TSK–AdaBoost</button>
+            <button type="button" class="seg-btn" data-group="aggregation" data-value="simple" aria-pressed="false">Simple Avg</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <span class="field-label">Model</span>
+            <span class="info-wrap">
+              <button type="button" class="info-btn" aria-label="Informasi Konfigurasi Model" aria-expanded="false">?</button>
+              <span class="tooltip-popover" role="tooltip">
+                Ensemble memadukan ConvNeXt-V2-Tiny, DINOv2-Base, dan XGBoost (PCA-128 + 10 fitur kualitas). Mode Ringan hanya memuat ConvNeXt-V2-Tiny.
+              </span>
+            </span>
+          </div>
+          <div class="segmented" role="group" aria-label="Konfigurasi model">
+            <button type="button" class="seg-btn" data-group="lite" data-value="false" aria-pressed="true">Ensemble</button>
+            <button type="button" class="seg-btn" data-group="lite" data-value="true" aria-pressed="false">Ringan</button>
+          </div>
+        </div>
+
+        <div class="action-group">
+          <button id="predictBtn" class="btn btn-primary" type="button" disabled>Analisis Burst</button>
+          <button id="clearBtn" class="btn btn-secondary" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div id="errorBanner" class="error-banner" hidden></div>
+    </section>
+
+    <div id="loadingSkeleton" class="skeleton-stack" hidden>
+      <div class="skeleton-bar"></div>
+      <div class="skeleton-bar" style="height: 240px;"></div>
+    </div>
+
+    <section id="stageResults" class="stage-results" hidden>
+      <div class="focal-header">
+        <div>
+          <h2 id="focalSpecies" class="focal-species">-</h2>
+          <div id="focalConf" class="focal-conf">-</div>
+        </div>
+        <div class="focal-meta">
+          <div class="focal-meta-item">
+            Status Triage
+            <div id="focalStatus" style="margin-top: 4px;">-</div>
+          </div>
+          <div class="focal-meta-item">
+            Konsensus Model
+            <strong id="focalAgree">-</strong>
+          </div>
+          <div class="focal-meta-item">
+            Latensi
+            <strong id="focalLatency">-</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="analysis-split">
+        <div>
+          <h3 class="sub-heading">Distribusi Probabilitas</h3>
+          <div id="probList" class="prob-list"></div>
+        </div>
+        <div>
+          <h3 class="sub-heading">Ringkasan Inferensi &amp; Baseline</h3>
+          <table id="summaryTable" class="kv-table"></table>
+        </div>
+      </div>
+
+      <div class="frames-section">
+        <h3 class="sub-heading">Perbandingan Citra Asli &amp; Crop Model</h3>
+        <div id="framesList"></div>
+      </div>
+    </section>
+
+    <!-- Progressive Disclosure Divider -->
+    <div class="how-divider">
+      <span class="how-line" aria-hidden="true"></span>
+      <button id="howToggle" class="how-toggle" type="button" aria-expanded="false" aria-controls="howDrawer">
+        <span>Bagaimana cara kerjanya?</span>
+        <span class="how-chevron" aria-hidden="true">&#9662;</span>
+      </button>
+      <span class="how-line" aria-hidden="true"></span>
+    </div>
+
+    <!-- Collapsible Architecture & TSK-AdaBoost.R2 Deep Dive -->
+    <div id="howDrawer" class="how-drawer" aria-hidden="true">
+      <div class="how-drawer-inner">
+        <div class="how-content">
+          <section class="drawer-block" aria-label="Alur inferensi">
+            <div class="drawer-head">
+              <h2>Alur Inferensi Aktual</h2>
+              <p>Apa yang terjadi dalam setiap langkah inferensi.</p>
+            </div>
+
+            <div class="stage-tabs" role="tablist" aria-label="Langkah inferensi">
+              <button type="button" class="stage-tab" role="tab" data-stage="0" aria-selected="true">
+                <span class="stage-tab-step">Langkah 1</span>
+                <span class="stage-tab-name">Deteksi &amp; Routing</span>
+              </button>
+              <button type="button" class="stage-tab" role="tab" data-stage="1" aria-selected="false">
+                <span class="stage-tab-step">Langkah 2</span>
+                <span class="stage-tab-name">Ensemble &amp; Kalibrasi</span>
+              </button>
+              <button type="button" class="stage-tab" role="tab" data-stage="2" aria-selected="false">
+                <span class="stage-tab-step">Langkah 3</span>
+                <span class="stage-tab-name">Fusi Margin &amp; Fitur</span>
+              </button>
+              <button type="button" class="stage-tab" role="tab" data-stage="3" aria-selected="false">
+                <span class="stage-tab-step">Langkah 4</span>
+                <span class="stage-tab-name">TSK–AdaBoost.R2 &amp; Triage</span>
+              </button>
+            </div>
+
+            <div id="stageDetailPane" class="stage-detail-pane"></div>
+          </section>
+
+          <section class="drawer-block" aria-label="Daftar 18 Star Rules TSK-AdaBoost.R2">
+            <div class="drawer-head">
+              <h2>18 Star Rules Aktif (TSK–AdaBoost.R2)</h2>
+              <p>Aturan TSK orde pertama yang lolos seleksi AdaBoost.R2 pada partisi validasi, diurutkan menurut kekuatan suara <span class="math-expr" style="font-size: 0.9rem;"><var>&alpha;</var><sub>t</sub> = ln(1 / <var>&beta;</var><sub>t</sub>)</span>.</p>
+            </div>
+
+            <div class="rules-toolbar">
+              <div class="filter-pills" role="group" aria-label="Filter istilah linguistik">
+                <button type="button" class="pill-btn" data-filter="" aria-pressed="true">Semua (18)</button>
+                <button type="button" class="pill-btn" data-filter="High" aria-pressed="false">High</button>
+                <button type="button" class="pill-btn" data-filter="Medium" aria-pressed="false">Medium</button>
+                <button type="button" class="pill-btn" data-filter="Low" aria-pressed="false">Low</button>
+              </div>
+              <input id="rulesSearch" class="rules-search" type="search" placeholder="Cari premis atau rule ID..." aria-label="Filter aturan TSK Fuzzy" />
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table rules-table">
+                <thead>
+                  <tr>
+                    <th class="sticky-col">Rank</th>
+                    <th>Rule</th>
+                    <th>Premis &amp; Konsekuen Linear (<span class="math-expr" style="font-size: 0.85em;"><var>y</var><sub>r</sub></span>)</th>
+                    <th class="num">Error</th>
+                    <th class="num">Beta</th>
+                    <th class="num">Voting Strength (&alpha;<sub>t</sub>)</th>
+                  </tr>
+                </thead>
+                <tbody id="rulesTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="drawer-block" aria-label="Evaluasi partisi uji">
+            <div class="drawer-head">
+              <h2>Evaluasi pada 794 Burst Uji</h2>
+              <p>Perbandingan kinerja agregasi <code>Stage 3 Simple Average</code> dan <code>TSK–AdaBoost.R2</code> pada 794 burst (5.580 frame).</p>
+            </div>
+
+            <div class="eval-grid">
+              <div class="chart-panel">
+                <h3 class="chart-title">Simple Average vs. TSK–AdaBoost.R2</h3>
+                <p class="chart-meta">Atas: skala 0–1 (lebih tinggi lebih baik). Bawah: error kalibrasi 0–0,05 (lebih rendah lebih baik).</p>
+                <div class="chart-legend">
+                  <span class="legend-item"><span class="legend-swatch" style="background: #a3a3a3;"></span>Simple Average</span>
+                  <span class="legend-item"><span class="legend-swatch" style="background: #15803d;"></span>TSK–AdaBoost.R2</span>
+                </div>
+                <svg class="chart-svg" viewBox="0 0 500 226" role="img" aria-label="Perbandingan Simple Average dan TSK-AdaBoost.R2 pada 794 burst uji">
+                  <text x="12" y="106" transform="rotate(-90 12 106)" text-anchor="middle" font-size="10.5" fill="#525252">Metrik</text>
+                  <text x="295" y="218" text-anchor="middle" font-size="10.5" fill="#525252">Nilai Skor pada Partisi Uji (794 Burst)</text>
+
+                  <line x1="118" y1="14" x2="118" y2="192" stroke="#d4d4d4" stroke-width="1"/>
+                  <line x1="118" y1="103" x2="470" y2="103" stroke="#e5e5e5" stroke-dasharray="3 3" stroke-width="1"/>
+
+                  <text x="110" y="36" text-anchor="end" font-size="11.5" font-weight="600" fill="#171717">Macro-F1</text>
+                  <rect x="118" y="20" width="286.3" height="11" rx="2" fill="#a3a3a3"/>
+                  <text x="410" y="29" font-size="10" fill="#525252">0.9544</text>
+                  <rect x="118" y="34" width="287.7" height="11" rx="2" fill="#15803d"/>
+                  <text x="412" y="43" font-size="10" font-weight="600" fill="#15803d">0.9591</text>
+
+                  <text x="110" y="80" text-anchor="end" font-size="11.5" font-weight="600" fill="#171717">Rare Recall</text>
+                  <rect x="118" y="64" width="297.2" height="11" rx="2" fill="#a3a3a3"/>
+                  <text x="421" y="73" font-size="10" fill="#525252">0.9907</text>
+                  <rect x="118" y="78" width="300.0" height="11" rx="2" fill="#15803d"/>
+                  <text x="424" y="87" font-size="10" font-weight="600" fill="#15803d">1.0000</text>
+
+                  <text x="110" y="130" text-anchor="end" font-size="11.5" font-weight="600" fill="#171717">Brier Score</text>
+                  <rect x="118" y="114" width="216.6" height="11" rx="2" fill="#a3a3a3"/>
+                  <text x="340" y="123" font-size="10" fill="#525252">0.0361</text>
+                  <rect x="118" y="128" width="184.8" height="11" rx="2" fill="#15803d"/>
+                  <text x="308" y="137" font-size="10" font-weight="600" fill="#15803d">0.0308</text>
+
+                  <text x="110" y="174" text-anchor="end" font-size="11.5" font-weight="600" fill="#171717">ECE</text>
+                  <rect x="118" y="158" width="114.0" height="11" rx="2" fill="#a3a3a3"/>
+                  <text x="238" y="167" font-size="10" fill="#525252">0.0190</text>
+                  <rect x="118" y="172" width="73.2" height="11" rx="2" fill="#15803d"/>
+                  <text x="197" y="181" font-size="10" font-weight="600" fill="#15803d">0.0122</text>
+                </svg>
+              </div>
+
+              <ul class="eval-metrics-list">
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">Ensemble level frame (Macro-F1)</span>
+                  <span class="eval-metric-v">0,8845</span>
+                </li>
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">Stage 3 Simple Average (Macro-F1)</span>
+                  <span class="eval-metric-v">0,9544</span>
+                </li>
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">TSK–AdaBoost.R2 (Macro-F1)</span>
+                  <span class="eval-metric-v best">0,9591</span>
+                </li>
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">Burst ditandai triage (ambang 30 / 65)</span>
+                  <span class="eval-metric-v">38 / 794 (4,79%)</span>
+                </li>
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">Error uji tertangkap oleh triage</span>
+                  <span class="eval-metric-v">9 / 15 error</span>
+                </li>
+                <li class="eval-metric-row">
+                  <span class="eval-metric-k">Laju error kritis vs. lolos otomatis</span>
+                  <span class="eval-metric-v">40,0% vs. 0,79%</span>
+                </li>
+              </ul>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+
+    <footer class="site-footer">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <p class="footer-title">Baikal Wildlife Classification</p>
+          <p class="footer-meta">Final Project Data Mining &amp; Kecerdasan Komputasional</p>
+          <p class="footer-meta">Rekayasa Kecerdasan Artifisial, Institut Teknologi Sepuluh Nopember</p>
+        </div>
+
+        <div>
+          <p class="footer-col-title">Sumber</p>
+          <ul class="footer-list">
+            <li><a href="https://github.com/Fahmialfayadh/baikal-wildlife-recognition" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://zenodo.org/records/20475463" target="_blank" rel="noopener noreferrer">Dataset PACTraD (Zenodo)</a></li>
+            <li><a href="/docs" target="_blank" rel="noopener noreferrer">OpenAPI Docs</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <p class="footer-col-title">Kontributor</p>
+          <ul class="footer-list footer-names">
+            <a href="https://github.com/Fahmialfayadh" target="_blank" rel="noopener noreferrer"><li>Fahmi Alfayadh</li></a>
+            <a href="https://github.com/AzkaAnanta" target="_blank" rel="noopener noreferrer"><li>Muhammad Azka Ananta Khairon</li></a>
+            <a href="https://github.com/Rimrimakarim" target="_blank" rel="noopener noreferrer"><li>Rakha Makarim</li></a>
+            <a href="https://github.com/elsuhail" target="_blank" rel="noopener noreferrer"><li>Suhail Ainul Rofiq</li></a>
+            <a href="https://github.com/SulaimanFaiz" target="_blank" rel="noopener noreferrer"><li>Sulaiman Faiz Tsaqib</li></a>
+          </ul>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
+EOF

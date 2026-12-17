@@ -64,13 +64,14 @@ def _infer_single_frame(
     force_path_b: bool,
     box: Box | None,
     det_conf: float,
+    num_detections: int = 0,
 ) -> tuple[FrameInferenceResult, dict[str, np.ndarray]]:
     prep = preprocess_pil_image(
         img,
         prep_cfg=bundle.prep_cfg,
         box=box,
         det_conf=det_conf,
-        num_detections=1 if box is not None else 0,
+        num_detections=num_detections,
         force_path_b=force_path_b,
     )
 
@@ -139,13 +140,18 @@ def predict_frames(
     images: Sequence[tuple[str, Image.Image]],
     bundle: ModelBundle,
     *,
+    routing_mode: str = "auto",
     force_path_b: bool = False,
     boxes: Sequence[tuple[Box | None, float]] | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> BurstInferenceResult:
-    """Run Stage 2 inference + Stage 3 sequence pooling across 1 or more images."""
+    """Run Stage 1 detection (optional) + Stage 2 inference + Stage 3 sequence pooling."""
     if not images:
         raise ValueError("Minimal satu gambar harus diberikan untuk inference.")
+
+    effective_mode = "path_b" if force_path_b else routing_mode
+    if effective_mode not in {"auto", "path_b", "manual"}:
+        raise ValueError(f"routing_mode tidak valid: {routing_mode}")
 
     aggregator = SimpleSequenceAggregator(
         temperature_a=bundle.temp_a,
@@ -156,17 +162,31 @@ def predict_frames(
     frame_results: list[FrameInferenceResult] = []
     agg_items: list[dict[str, np.ndarray]] = []
     total = len(images)
+    conf_floor = float(bundle.prep_cfg.geometry.route_conf_floor)
 
     for idx, (filename, img) in enumerate(images):
-        box, det_conf = boxes[idx] if boxes is not None else (None, 0.0)
+        if effective_mode == "path_b":
+            box, det_conf, num_dets, frame_force_b = None, 0.0, 0, True
+        elif effective_mode == "manual":
+            box, det_conf = boxes[idx] if boxes is not None else (None, 0.0)
+            num_dets = 1 if box is not None else 0
+            frame_force_b = False
+        elif bundle.detector is not None:
+            det = bundle.detector.detect(img, conf_floor=conf_floor)
+            box, det_conf, num_dets = det.box, det.conf, det.num_detections
+            frame_force_b = False
+        else:
+            box, det_conf, num_dets, frame_force_b = None, 0.0, 0, True
+
         res, item = _infer_single_frame(
             filename,
             img,
             bundle,
             aggregator,
-            force_path_b=force_path_b,
+            force_path_b=frame_force_b,
             box=box,
             det_conf=det_conf,
+            num_detections=num_dets,
         )
         frame_results.append(res)
         agg_items.append(item)

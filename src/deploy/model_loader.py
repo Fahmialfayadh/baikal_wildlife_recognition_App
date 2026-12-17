@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import pickle
 from dataclasses import dataclass
@@ -13,13 +14,15 @@ import xgboost as xgb
 import yaml
 
 from src.common.config import Config, load_config
-from src.deploy.weights import ensure_models_downloaded
+from src.deploy.detector import AnimalDetector
+from src.deploy.weights import ensure_detector_downloaded, ensure_models_downloaded
 from src.stage2.dl_model import (
     UnifiedDualPathClassifier,
     _create_timm_backbone,
     _resolve_backbone_norm,
 )
 
+LOGGER = logging.getLogger(__name__)
 DEFAULT_TEMP_A = 1.9453
 DEFAULT_TEMP_B = 2.0782
 
@@ -46,6 +49,7 @@ class ModelBundle:
     m1_scaler: Any = None
     m1_pca: Any = None
     m1_xgb: xgb.XGBClassifier | None = None
+    detector: AnimalDetector | None = None
 
 
 def _resolve_device(device: str) -> str:
@@ -86,6 +90,7 @@ def load_model_bundle(
     models_dir: str | Path | None = None,
     device: str = "auto",
     lite_mode: bool | None = None,
+    load_detector: bool = True,
     temp_a: float = DEFAULT_TEMP_A,
     temp_b: float = DEFAULT_TEMP_B,
 ) -> ModelBundle:
@@ -156,6 +161,14 @@ def load_model_bundle(
     m1_xgb = xgb.XGBClassifier()
     m1_xgb.load_model(str(weights_dir / "M1_XGBoost" / "xgb_model.json"))
 
+    detector: AnimalDetector | None = None
+    if load_detector:
+        try:
+            det_path = ensure_detector_downloaded(models_dir)
+            detector = AnimalDetector(det_path, device=resolved_device)
+        except Exception as exc:
+            LOGGER.warning("MegaDetector V6 unavailable (%s); falling back to Path_B", exc)
+
     return ModelBundle(
         classes=classes,
         prep_cfg=prep_cfg,
@@ -175,4 +188,5 @@ def load_model_bundle(
         m1_scaler=m1_scaler,
         m1_pca=m1_pca,
         m1_xgb=m1_xgb,
+        detector=detector,
     )

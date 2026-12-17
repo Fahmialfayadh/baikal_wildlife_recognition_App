@@ -1,4 +1,4 @@
-"""Shared download helper for Stage 2 deployment weights (HF Hub or Google Drive)."""
+"""Shared download helper for Stage 1 detector & Stage 2 deployment weights."""
 
 from __future__ import annotations
 
@@ -15,10 +15,21 @@ MODEL_ARTIFACTS: dict[str, str] = {
 
 LITE_ARTIFACTS: tuple[str, ...] = ("M2a_ConvNeXtV2_Tiny/best_model.pt",)
 
+MDV6_FILENAME = "MDV6-yolov10-e.pt"
+MDV6_ZENODO_URL = (
+    "https://zenodo.org/records/15398270/files/MDV6-yolov10-e.pt?download=1"
+)
+
 
 def default_models_dir() -> Path:
     """Return the default local directory holding Stage 2 deployment weights."""
     return Path(__file__).resolve().parents[2] / "models" / "stage2_v1"
+
+
+def default_detector_path(models_dir: str | Path | None = None) -> Path:
+    """Return the local path for MegaDetector V6 weights (``models/stage1/MDV6-yolov10-e.pt``)."""
+    stage2_dir = Path(models_dir) if models_dir else default_models_dir()
+    return stage2_dir.parent / "stage1" / MDV6_FILENAME
 
 
 def ensure_models_downloaded(
@@ -59,3 +70,51 @@ def ensure_models_downloaded(
         os.replace(tmp, dest)
 
     return target_root
+
+
+def ensure_detector_downloaded(
+    models_dir: str | Path | None = None,
+    *,
+    hf_repo: str | None = None,
+    hf_token: str | None = None,
+) -> Path:
+    """Ensure ``MDV6-yolov10-e.pt`` exists locally, downloading from HF Repo or Zenodo."""
+    dest = default_detector_path(models_dir)
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+
+    repo_id = (hf_repo or os.environ.get("HF_MODEL_REPO", "")).strip()
+    token = (hf_token or os.environ.get("HF_TOKEN", "")).strip() or None
+
+    downloaded_via_hf = False
+    if repo_id:
+        try:
+            from huggingface_hub import hf_hub_download
+
+            cached = hf_hub_download(
+                repo_id=repo_id,
+                filename=f"stage1/{MDV6_FILENAME}",
+                token=token,
+            )
+            shutil.copyfile(cached, tmp)
+            downloaded_via_hf = True
+        except Exception:
+            downloaded_via_hf = False
+
+    if not downloaded_via_hf:
+        import requests
+
+        with requests.get(MDV6_ZENODO_URL, stream=True, timeout=180) as resp:
+            resp.raise_for_status()
+            with open(tmp, "wb") as handle:
+                for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                    if chunk:
+                        handle.write(chunk)
+
+    if not tmp.is_file() or tmp.stat().st_size == 0:
+        raise RuntimeError(f"Failed to download detector weights: {MDV6_FILENAME}")
+    os.replace(tmp, dest)
+    return dest
