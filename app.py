@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import json
 import os
@@ -16,17 +15,13 @@ from typing import Any
 import spaces
 import gradio as gr
 import yaml
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
-from gradio.utils import get_space
 from PIL import Image, ImageOps
 from spaces.zero.errors import ZeroGPUQuotaExceeded
-from spaces.zero import context as zerogpu_context
-from starlette.middleware.sessions import SessionMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
@@ -377,20 +372,11 @@ def run_gpu_prediction(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def run_gpu_prediction_with_oauth(
-    payload: dict[str, Any],
-    oauth_token: gr.OAuthToken,
-) -> dict[str, Any]:
-    zerogpu_context.get().headers["x-ip-token"] = oauth_token.token
-    return run_gpu_prediction(payload)
-
-
 with gr.Blocks() as demo:
-    gr.LoginButton()
     gpu_payload = gr.JSON(label="Inference payload")
     gpu_result = gr.JSON(label="Inference result")
     gr.Button("Run inference on ZeroGPU").click(
-        fn=run_gpu_prediction_with_oauth,
+        fn=run_gpu_prediction,
         inputs=gpu_payload,
         outputs=gpu_result,
         api_name="predict",
@@ -398,23 +384,9 @@ with gr.Blocks() as demo:
 
 app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
 
-if get_space() is not None:
-    attach_oauth(app)
-else:
-    oauth_session_secret = hashlib.sha256(
-        f"{OAUTH_CLIENT_SECRET or ''}-v4".encode("utf-8")
-    ).hexdigest()
-    app.add_middleware(
-        SessionMiddleware,
-        secret_key=oauth_session_secret,
-        same_site="none",
-        https_only=True,
-    )
-
 
 @app.post("/api/predict")
 async def predict(
-    request: Request,
     files: list[UploadFile] = File(...),
     routing_mode: str = Form("auto"),
     aggregation_mode: str = Form("fuzzy"),
@@ -427,17 +399,6 @@ async def predict(
         raise HTTPException(status_code=400, detail=f"routing_mode tidak valid: {routing_mode}")
     if aggregation_mode not in {"fuzzy", "simple"}:
         raise HTTPException(status_code=400, detail=f"aggregation_mode tidak valid: {aggregation_mode}")
-
-    try:
-        oauth_token = require_oauth_token(request)
-    except HTTPException as exc:
-        if exc.status_code != 401:
-            raise
-        raise HTTPException(
-            status_code=401,
-            detail="Masuk dengan akun Hugging Face untuk memakai kuota ZeroGPU akunmu.",
-        ) from exc
-    zerogpu_context.get().headers["x-ip-token"] = oauth_token
 
     image_payloads: list[dict[str, str]] = []
     for upload in files:
