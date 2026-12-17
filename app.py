@@ -381,7 +381,7 @@ with gr.Blocks() as demo:
         api_name="predict",
     )
 
-app = gr.mount_gradio_app(app, demo, path="/_gpu")
+app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
 
 
 @app.post("/api/predict")
