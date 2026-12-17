@@ -19,7 +19,7 @@ import yaml
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
 from gradio.utils import get_space
@@ -386,6 +386,15 @@ with gr.Blocks() as demo:
         outputs=gpu_result,
         api_name="predict",
     )
+
+@app.get("/_gpu/login/huggingface", include_in_schema=False)
+async def legacy_oauth_login(request: Request) -> RedirectResponse:
+    query = request.url.query
+    target = "/login/huggingface"
+    if query:
+        target = f"{target}?{query}"
+    return RedirectResponse(target)
+
 
 app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
 

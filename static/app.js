@@ -39,11 +39,35 @@ const RESULT_MODELS = [
 
 const EXAMPLE_IMAGES = [
   {
+    id: "bear",
+    species: "Bear",
+    filename: "bear-example.webp",
+    src: "/assets/bear.webp",
+  },
+  {
+    id: "deer",
+    species: "Deer",
+    filename: "deer-example.jpeg",
+    src: "/assets/deer.jpeg",
+  },
+  {
     id: "hare",
     species: "Hare",
     filename: "hare-example.jpeg",
-    src: "/assets/hare.jpeg",
+    src: "/assets/images.jpeg",
     note: "Simulasi salah tebak · triage kritis",
+  },
+  {
+    id: "lynx",
+    species: "Lynx",
+    filename: "lynx-example.jpg",
+    src: "/assets/lynx.jpg",
+  },
+  {
+    id: "wolf",
+    species: "Wolf",
+    filename: "wolf-example.png",
+    src: "/assets/wolf.png",
   },
 ];
 
