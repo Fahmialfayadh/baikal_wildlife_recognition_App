@@ -4,12 +4,17 @@ const uploadGallery = document.getElementById("uploadGallery");
 const predictBtn = document.getElementById("predictBtn");
 const clearBtn = document.getElementById("clearBtn");
 const errorBanner = document.getElementById("errorBanner");
+const examplesBtn = document.getElementById("examplesBtn");
+const examplesDialog = document.getElementById("examplesDialog");
+const examplesGrid = document.getElementById("examplesGrid");
+const examplesClose = document.getElementById("examplesClose");
 
 const loadingSkeleton = document.getElementById("loadingSkeleton");
 const stageResults = document.getElementById("stageResults");
 const probList = document.getElementById("probList");
 const summaryTable = document.getElementById("summaryTable");
 const framesList = document.getElementById("framesList");
+const resultTabs = document.getElementById("resultTabs");
 
 const howToggle = document.getElementById("howToggle");
 const howDrawer = document.getElementById("howDrawer");
@@ -23,10 +28,131 @@ let pipelineData = null;
 let cachedRules = [];
 let activeStage = 0;
 let activePillFilter = "";
+let currentResultData = null;
+let activeResultMode = "ensemble";
+
+const RESULT_MODELS = [
+  { id: "M2a ConvNeXtV2", label: "M2a · ConvNeXtV2" },
+  { id: "M2b DINOv2", label: "M2b · DINOv2" },
+  { id: "M1 XGBoost", label: "M1 · XGBoost" },
+];
+
+const EXAMPLE_IMAGES = [
+  { id: "bear", species: "Bear", filename: "bear-example.webp", src: "/assets/bear.webp" },
+  { id: "deer", species: "Deer", filename: "deer-example.jpeg", src: "/assets/deer.jpeg" },
+  {
+    id: "hare",
+    species: "Hare",
+    filename: "hare-example.jpeg",
+    src: "/assets/images.jpeg",
+    note: "Simulasi salah tebak · triage kritis",
+  },
+  { id: "lynx", species: "Lynx", filename: "lynx-example.jpg", src: "/assets/lynx.jpg" },
+  { id: "wolf", species: "Wolf", filename: "wolf-example.png", src: "/assets/wolf.png" },
+];
 
 function formatSpecies(name) {
   return String(name || "").replace(/_/g, " ");
 }
+
+function renderExampleGallery() {
+  examplesGrid.replaceChildren();
+  EXAMPLE_IMAGES.forEach((example) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "example-card";
+    card.dataset.exampleId = example.id;
+    card.setAttribute("aria-label", `Pilih template ${example.species}`);
+
+    const image = document.createElement("img");
+    image.src = example.src;
+    image.alt = `Contoh foto ${example.species}`;
+    image.loading = "lazy";
+
+    const content = document.createElement("span");
+    content.className = "example-card-content";
+    const title = document.createElement("strong");
+    title.textContent = example.species;
+    content.appendChild(title);
+    if (example.note) {
+      const note = document.createElement("span");
+      note.className = "example-card-note";
+      note.textContent = example.note;
+      content.appendChild(note);
+    }
+    const action = document.createElement("span");
+    action.className = "example-card-action";
+    action.textContent = "Pilih template";
+    content.appendChild(action);
+    card.append(image, content);
+    examplesGrid.appendChild(card);
+  });
+}
+
+async function addExampleImage(example, button) {
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  try {
+    const response = await fetch(example.src);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    selectedFiles.push(new File([blob], example.filename, {
+      type: blob.type || "application/octet-stream",
+    }));
+    renderUploadGallery();
+    examplesDialog.close();
+  } catch (error) {
+    errorBanner.textContent = `Gambar contoh tidak dapat dimuat: ${error.message}`;
+    errorBanner.hidden = false;
+    examplesDialog.close();
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+examplesBtn.addEventListener("click", () => {
+  renderExampleGallery();
+  examplesDialog.showModal();
+});
+
+examplesClose.addEventListener("click", () => examplesDialog.close());
+
+examplesGrid.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-example-id]");
+  if (!button) return;
+  const example = EXAMPLE_IMAGES.find((item) => item.id === button.dataset.exampleId);
+  if (example) addExampleImage(example, button);
+});
+
+resultTabs.addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-result-mode]");
+  if (!tab || !currentResultData) return;
+  activeResultMode = tab.dataset.resultMode;
+  renderResultTabs(currentResultData);
+  renderResultOverview(currentResultData, activeResultMode);
+  Array.from(resultTabs.querySelectorAll('[role="tab"]'))
+    .find((item) => item.dataset.resultMode === activeResultMode)
+    .focus({ preventScroll: true });
+});
+
+resultTabs.addEventListener("keydown", (event) => {
+  const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+  if (!keys.includes(event.key)) return;
+
+  const tabs = Array.from(resultTabs.querySelectorAll('[role="tab"]'));
+  const currentIndex = tabs.indexOf(document.activeElement);
+  if (currentIndex < 0 || tabs.length === 0) return;
+
+  event.preventDefault();
+  const nextIndex = event.key === "Home"
+    ? 0
+    : event.key === "End"
+      ? tabs.length - 1
+      : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+  tabs[nextIndex].focus();
+  tabs[nextIndex].click();
+});
 
 // Progressive disclosure drawer toggle
 howToggle.addEventListener("click", () => {
@@ -89,6 +215,7 @@ document.addEventListener("keydown", (e) => {
 // Upload gallery
 function renderUploadGallery() {
   uploadGallery.innerHTML = "";
+  examplesBtn.textContent = selectedFiles.length ? "Tambah template" : "Lihat template";
   if (selectedFiles.length === 0) {
     dropzone.hidden = false;
     uploadGallery.hidden = true;
@@ -231,62 +358,149 @@ function formatStatusBadge(status) {
   return { label: status, cls: "" };
 }
 
-function renderResults(data) {
-  loadingSkeleton.hidden = true;
-  stageResults.hidden = false;
+function getAvailableResultModels(data) {
+  if (!data.frames.length) return [];
+  return RESULT_MODELS.filter((model) =>
+    data.frames.every((frame) => frame.model_votes?.[model.id]?.probs)
+  );
+}
 
-  document.getElementById("focalSpecies").textContent = formatSpecies(data.pred_class);
-  document.getElementById("focalConf").textContent = `${(data.confidence * 100).toFixed(2)}%`;
+function getModelDistribution(data, modelId) {
+  const firstFrameProbs = data.frames[0].model_votes[modelId].probs;
+  const classes = Object.keys(firstFrameProbs);
+  const distribution = classes.map((className) => ({
+    class: className,
+    prob: data.frames.reduce(
+      (sum, frame) => sum + frame.model_votes[modelId].probs[className],
+      0
+    ) / data.frames.length,
+  }));
+  const total = distribution.reduce((sum, item) => sum + item.prob, 0);
 
+  if (!(total > 0)) throw new Error(`Probabilitas ${modelId} tidak valid.`);
+  return distribution
+    .map((item) => ({ ...item, prob: item.prob / total }))
+    .sort((a, b) => b.prob - a.prob);
+}
+
+function renderResultTabs(data) {
+  const modes = [
+    { id: "ensemble", label: "Ensemble" },
+    ...getAvailableResultModels(data).map((model) => model),
+  ];
+  resultTabs.replaceChildren();
+
+  modes.forEach((mode) => {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "result-tab";
+    tab.id = `result-tab-${mode.id.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
+    tab.dataset.resultMode = mode.id;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", "analysisPanel");
+    tab.setAttribute("aria-selected", String(mode.id === activeResultMode));
+    tab.tabIndex = mode.id === activeResultMode ? 0 : -1;
+    tab.textContent = mode.label;
+    resultTabs.appendChild(tab);
+  });
+
+  document.getElementById("analysisPanel").setAttribute(
+    "aria-labelledby",
+    resultTabs.querySelector('[aria-selected="true"]').id
+  );
+}
+
+function renderResultOverview(data, mode) {
+  const isEnsemble = mode === "ensemble";
+  const selectedModel = RESULT_MODELS.find((model) => model.id === mode);
+  const probabilities = isEnsemble
+    ? data.class_probabilities
+    : getModelDistribution(data, mode);
+  const prediction = probabilities[0];
+
+  document.getElementById("focalSpecies").textContent = formatSpecies(prediction.class);
+  document.getElementById("focalConf").textContent = `${(prediction.prob * 100).toFixed(2)}%`;
+
+  const statusLabel = document.getElementById("focalStatusLabel");
+  statusLabel.textContent = isEnsemble ? "Status Triage" : "Ringkasan Model";
   const statusEl = document.getElementById("focalStatus");
-  statusEl.innerHTML = "";
-  const stInfo = formatStatusBadge(data.status);
+  statusEl.replaceChildren();
   const badge = document.createElement("span");
-  badge.className = `badge ${stInfo.cls}`;
-  badge.textContent = data.triage_score !== null
-    ? `${stInfo.label} (${data.triage_score.toFixed(1)})`
-    : stInfo.label;
+  if (isEnsemble) {
+    const stInfo = formatStatusBadge(data.status);
+    badge.className = `badge ${stInfo.cls}`;
+    badge.textContent = data.triage_score !== null
+      ? `${stInfo.label} (${data.triage_score.toFixed(1)})`
+      : stInfo.label;
+  } else {
+    badge.className = "badge";
+    badge.textContent = "Rata-rata per frame";
+  }
   statusEl.appendChild(badge);
 
-  document.getElementById("focalAgree").textContent = data.models_agree ? "Sepakat" : "Berbeda";
-  document.getElementById("focalLatency").textContent = `${data.latency_ms} ms`;
+  document.getElementById("focalAgreeLabel").textContent = isEnsemble
+    ? "Konsensus Model"
+    : "Model ditampilkan";
+  document.getElementById("focalAgree").textContent = isEnsemble
+    ? data.models_agree ? "Sepakat" : "Berbeda"
+    : selectedModel.label;
 
-  probList.innerHTML = "";
-  data.class_probabilities.forEach((item, idx) => {
+  probList.replaceChildren();
+  probabilities.forEach((item, idx) => {
     const scale = Math.max(0, Math.min(1, item.prob));
-    const pct = (item.prob * 100).toFixed(2);
     const row = document.createElement("div");
     row.className = idx === 0 ? "prob-row top-class" : "prob-row";
     row.innerHTML = `
       <span class="prob-label">${formatSpecies(item.class)}</span>
       <div class="prob-track"><div class="prob-fill" style="transform: scaleX(${scale})"></div></div>
-      <span class="prob-pct">${pct}%</span>
+      <span class="prob-pct">${(item.prob * 100).toFixed(2)}%</span>
     `;
     probList.appendChild(row);
   });
 
-  const summaryRows = [
-    ["Jumlah frame", `${data.frames.length} frame`],
-    ["Agregasi aktif", data.aggregation_mode === "fuzzy" ? "TSK–AdaBoost.R2" : "Simple Average"],
-  ];
-  if (data.aggregation_mode === "fuzzy" && data.stage3_baseline) {
-    const b = data.stage3_baseline;
+  const summaryRows = [["Jumlah frame", `${data.frames.length} frame`]];
+  if (isEnsemble) {
     summaryRows.push([
-      "Pembanding Simple Avg",
-      `${formatSpecies(b.pred_class)} (${(b.confidence * 100).toFixed(2)}%)`
+      "Agregasi aktif",
+      data.aggregation_mode === "fuzzy" ? "TSK–AdaBoost.R2" : "Simple Average",
     ]);
+    if (data.aggregation_mode === "fuzzy" && data.stage3_baseline) {
+      const baseline = data.stage3_baseline;
+      summaryRows.push([
+        "Pembanding Simple Avg",
+        `${formatSpecies(baseline.pred_class)} (${(baseline.confidence * 100).toFixed(2)}%)`,
+      ]);
+    }
+    if (data.triage_score !== null) {
+      summaryRows.push(["Skor triage", data.triage_score.toFixed(2)]);
+      summaryRows.push(["Mean reliability (w_fuzzy)", data.mean_reliability.toFixed(4)]);
+    }
+    summaryRows.push([
+      "Model aktif",
+      data.lite_mode ? "Mode Ringan (M2a)" : "Ensemble (M2a, M2b, M1)",
+    ]);
+  } else {
+    summaryRows.push(["Model ditampilkan", selectedModel.label]);
+    summaryRows.push(["Ringkasan burst", "Rata-rata probabilitas per frame"]);
   }
-  if (data.triage_score !== null) {
-    summaryRows.push(["Skor triage", data.triage_score.toFixed(2)]);
-    summaryRows.push(["Mean reliability (w_fuzzy)", data.mean_reliability.toFixed(4)]);
-  }
-  summaryRows.push(["Model aktif", data.lite_mode ? "Mode Ringan (M2a)" : "Ensemble (M2a, M2b, M1)"]);
   summaryRows.push(["Detektor Stage 1", data.detector_used ? "MDV6-yolov10-e" : "Tidak digunakan"]);
-  summaryRows.push(["Spesies langka", data.is_rare_species ? "Ya" : "Tidak"]);
+  if (isEnsemble) {
+    summaryRows.push(["Spesies langka", data.is_rare_species ? "Ya" : "Tidak"]);
+  }
 
   summaryTable.innerHTML = summaryRows
-    .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`)
+    .map(([key, value]) => `<tr><td>${key}</td><td>${value}</td></tr>`)
     .join("");
+}
+
+function renderResults(data) {
+  loadingSkeleton.hidden = true;
+  stageResults.hidden = false;
+  currentResultData = data;
+  activeResultMode = "ensemble";
+  renderResultTabs(data);
+  renderResultOverview(data, activeResultMode);
+  document.getElementById("focalLatency").textContent = `${data.latency_ms} ms`;
 
   framesList.innerHTML = "";
   data.frames.forEach((frame, idx) => {
@@ -313,9 +527,10 @@ function renderResults(data) {
       <tr><td>Ketajaman / Kontras</td><td>${q.laplacian_sharpness ?? "-"} / ${q.local_contrast ?? "-"}</td></tr>
     `;
 
+    const routeLabel = frame.path === "Path_A" ? "Crop otomatis" : "Full frame";
     const cropCaption = frame.path === "Path_A"
-      ? "Crop ROI + margin 18% (384×384)"
-      : "Full-frame tanpa strip bawah 10% (384×384)";
+      ? "Area satwa + margin 18% (384×384)"
+      : "Full frame; strip timestamp bawah dipangkas (384×384)";
 
     const rowEl = document.createElement("article");
     rowEl.className = "frame-row";
@@ -334,7 +549,7 @@ function renderResults(data) {
       <div>
         <div class="frame-detail-head">
           <span class="frame-title">${frame.filename}</span>
-          <span class="badge">${frame.path}</span>
+          <span class="badge">${routeLabel}</span>
         </div>
         <div class="frame-pred-line">${formatSpecies(frame.pred_class)} (${(frame.confidence * 100).toFixed(2)}%)</div>
         <table class="kv-table">
@@ -357,7 +572,7 @@ function buildStageVisual(stageIdx, d) {
     return `
       <div class="visual-stage-box">
         <div class="visual-stage-label">Skema Routing Dual-Path (${d.models.detector})</div>
-        <svg class="chart-svg" viewBox="0 0 520 200" role="img" aria-label="Diagram alur deteksi MegaDetector V6 ke Path A dan Path B">
+        <svg class="chart-svg" viewBox="0 0 520 200" role="img" aria-label="Diagram alur deteksi MegaDetector V6 ke crop otomatis dan full frame">
           <!-- Input frame -->
           <rect x="8" y="64" width="96" height="72" rx="6" fill="#ffffff" stroke="#171717" stroke-width="1.5"/>
           <text x="56" y="96" text-anchor="middle" font-size="11" font-weight="600" fill="#171717">Frame Burst</text>
@@ -380,8 +595,8 @@ function buildStageVisual(stageIdx, d) {
           <rect x="330" y="14" width="182" height="70" rx="6" fill="#ffffff" stroke="#15803d" stroke-width="1.4"/>
           <rect x="342" y="26" width="44" height="44" rx="3" fill="#f5f5f5" stroke="#d4d4d4"/>
           <rect x="350" y="34" width="28" height="28" rx="2" fill="none" stroke="#15803d" stroke-dasharray="3 2" stroke-width="1.4"/>
-          <text x="396" y="39" font-size="11" font-weight="600" fill="#15803d">Path_A (Crop ROI)</text>
-          <text x="396" y="55" font-size="9.5" fill="#525252">Margin +${(d.preprocess.path_a_margin * 100).toFixed(0)}%</text>
+          <text x="396" y="39" font-size="11" font-weight="600" fill="#15803d">Crop Otomatis</text>
+          <text x="396" y="55" font-size="9.5" fill="#525252">Area satwa +${(d.preprocess.path_a_margin * 100).toFixed(0)}% margin</text>
           <text x="396" y="69" font-size="9.5" fill="#525252">Letterbox ${d.preprocess.output_size}×${d.preprocess.output_size}</text>
 
           <!-- Lower branch (Path B) -->
@@ -393,8 +608,8 @@ function buildStageVisual(stageIdx, d) {
           <rect x="342" y="128" width="44" height="44" rx="3" fill="#f5f5f5" stroke="#a3a3a3"/>
           <rect x="342" y="162" width="44" height="10" fill="#e5e5e5"/>
           <line x1="342" y1="162" x2="386" y2="162" stroke="#737373" stroke-dasharray="2 2"/>
-          <text x="396" y="141" font-size="11" font-weight="600" fill="#171717">Path_B (Full-Frame)</text>
-          <text x="396" y="157" font-size="9.5" fill="#525252">Strip bawah −${(d.preprocess.path_b_bottom_strip * 100).toFixed(0)}%</text>
+          <text x="396" y="141" font-size="11" font-weight="600" fill="#171717">Full Frame</text>
+          <text x="396" y="157" font-size="9.5" fill="#525252">Strip timestamp −${(d.preprocess.path_b_bottom_strip * 100).toFixed(0)}%</text>
           <text x="396" y="171" font-size="9.5" fill="#525252">Letterbox ${d.preprocess.output_size}×${d.preprocess.output_size}</text>
         </svg>
         <div>
@@ -558,15 +773,15 @@ function renderStageDetail(stageIdx) {
     {
       title: "Deteksi Satwa & Routing Dua Jalur",
       paragraphs: [
-        "Setiap frame yang diunggah dipindai oleh MegaDetector V6. Jika objek satwa terdeteksi pada skor minimal 0,15, kotak dominan dipotong dengan margin 18% lalu di-letterbox ke 384×384 (Path_A).",
-        "Frame tanpa kotak yang lolos ambang tidak dibuang sebagai kelas kosong, melainkan diselamatkan ke Path_B (full-frame setelah memangkas 10% strip timestamp bawah), sekaligus diekstrak 10 fitur kualitas citra dan geometri ROI."
+        "Setiap frame yang diunggah dipindai oleh MegaDetector V6. Jika objek satwa terdeteksi pada skor minimal 0,15, area satwa dipotong otomatis dengan margin 18% lalu di-letterbox ke 384×384.",
+        "Jika tidak ada deteksi yang memenuhi ambang, sistem tetap memproses full frame setelah memangkas 10% strip timestamp bawah. Sepuluh fitur kualitas citra dan geometri ROI juga diekstrak."
       ]
     },
     {
       title: "Ensemble Tiga Model & Kalibrasi Suhu",
       paragraphs: [
         "Tiga model heterogen menghasilkan probabilitas per frame secara komplementer: ConvNeXt-V2-Tiny menangkap tekstur lokal, DINOv2-Base menangkap konteks global self-supervised, dan XGBoost mengolah embedding beku DINOv2 (PCA-128) bersama 10 fitur kualitas citra.",
-        "Logit deep learning dikalibrasi menggunakan temperature scaling terpisah untuk Path_A dan Path_B agar probabilitas tidak overconfident sebelum masuk ke tahap fusi."
+        "Logit deep learning dikalibrasi menggunakan temperature scaling terpisah untuk frame yang diproses lewat crop otomatis dan full frame agar probabilitas tidak overconfident sebelum masuk ke tahap fusi."
       ]
     },
     {

@@ -27,10 +27,15 @@
       <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Pilih atau seret gambar burst kamera jebak">
         <input id="fileInput" type="file" accept="image/*" multiple />
         <div class="dropzone-title">Pilih atau seret frame burst</div>
-        <div class="dropzone-sub">Satu atau beberapa citra dalam satu peristiwa (JPG, PNG)</div>
+        <div class="dropzone-sub">Satu atau beberapa gambar (JPEG, PNG, WebP, dan format umum lainnya)</div>
       </div>
 
       <div id="uploadGallery" class="upload-gallery" hidden></div>
+      <div class="example-entry">
+        <button id="examplesBtn" class="btn btn-secondary" type="button" aria-haspopup="dialog" aria-controls="examplesDialog">
+          Lihat template
+        </button>
+      </div>
 
       <div class="control-bar">
         <div class="field">
@@ -39,13 +44,13 @@
             <span class="info-wrap">
               <button type="button" class="info-btn" aria-label="Informasi Deteksi" aria-expanded="false">?</button>
               <span class="tooltip-popover" role="tooltip">
-                Otomatis menjalankan MegaDetector V6 untuk memotong area satwa (Path_A, ambang 0,15) dan merutekan sisanya ke Full-Frame (Path_B). Mode Full-Frame memproses seluruh citra tanpa detektor.
+                Mode otomatis memakai MegaDetector V6 untuk mendeteksi satwa. Jika terdeteksi, area satwa dipotong otomatis; jika tidak, sistem memakai hampir seluruh frame. Pilih Full frame untuk melewati detektor; strip timestamp bawah tetap dipangkas.
               </span>
             </span>
           </div>
           <div class="segmented" role="group" aria-label="Mode deteksi">
             <button type="button" class="seg-btn" data-group="routing" data-value="auto" aria-pressed="true">Otomatis</button>
-            <button type="button" class="seg-btn" data-group="routing" data-value="path_b" aria-pressed="false">Full-Frame</button>
+            <button type="button" class="seg-btn" data-group="routing" data-value="path_b" aria-pressed="false">Full frame</button>
           </div>
         </div>
 
@@ -103,11 +108,11 @@
         </div>
         <div class="focal-meta">
           <div class="focal-meta-item">
-            Status Triage
+            <span id="focalStatusLabel">Status Triage</span>
             <div id="focalStatus" style="margin-top: 4px;">-</div>
           </div>
           <div class="focal-meta-item">
-            Konsensus Model
+            <span id="focalAgreeLabel">Konsensus Model</span>
             <strong id="focalAgree">-</strong>
           </div>
           <div class="focal-meta-item">
@@ -117,14 +122,19 @@
         </div>
       </div>
 
-      <div class="analysis-split">
-        <div>
-          <h3 class="sub-heading">Distribusi Probabilitas</h3>
-          <div id="probList" class="prob-list"></div>
-        </div>
-        <div>
-          <h3 class="sub-heading">Ringkasan Inferensi &amp; Baseline</h3>
-          <table id="summaryTable" class="kv-table"></table>
+      <div class="results-analysis">
+        <div id="resultTabs" class="result-tabs" role="tablist" aria-label="Mode hasil prediksi"></div>
+        <div id="analysisPanel" role="tabpanel" tabindex="0">
+          <div class="analysis-split">
+            <div>
+              <h3 class="sub-heading">Distribusi Probabilitas</h3>
+              <div id="probList" class="prob-list"></div>
+            </div>
+            <div>
+              <h3 class="sub-heading">Ringkasan Inferensi &amp; Baseline</h3>
+              <table id="summaryTable" class="kv-table"></table>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -150,7 +160,7 @@
         <div class="how-content">
           <section class="drawer-block" aria-label="Alur inferensi">
             <div class="drawer-head">
-              <h2>Alur Inferensi Aktual</h2>
+              <h2>Alur Inferensi</h2>
               <p>Apa yang terjadi dalam setiap langkah inferensi.</p>
             </div>
 
@@ -288,6 +298,16 @@
         </div>
       </div>
     </div>
+
+    <dialog id="examplesDialog" class="examples-dialog" aria-labelledby="examplesTitle">
+      <div class="examples-panel">
+        <header class="examples-head">
+          <h2 id="examplesTitle">Galeri template</h2>
+          <button id="examplesClose" class="examples-close" type="button" aria-label="Tutup galeri contoh">×</button>
+        </header>
+        <div id="examplesGrid" class="examples-grid"></div>
+      </div>
+    </dialog>
 
     <footer class="site-footer">
       <div class="footer-grid">

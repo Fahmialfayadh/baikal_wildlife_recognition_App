@@ -37,6 +37,7 @@ from src.deploy.preprocessing import draw_box_preview  # noqa: E402
 from src.stage2.data import TABULAR_FEATURE_COLUMNS  # noqa: E402
 
 STATIC_DIR = REPO_ROOT / "static"
+ASSETS_DIR = REPO_ROOT / "assets"
 
 
 class _AppState:
@@ -86,6 +87,8 @@ app.add_middleware(
 
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+if ASSETS_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
 
 def _encode_preview_jpeg(img: Image.Image, max_side: int = 640) -> str:
