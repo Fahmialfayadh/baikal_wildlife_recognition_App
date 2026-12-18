@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Sequence
 
 import numpy as np
 import torch
@@ -27,6 +28,14 @@ class PreprocessedFrame:
     det_conf: float
     quality: QualityFeatures
     tabular_vector: np.ndarray
+
+
+def ensure_rgb(img: Image.Image) -> Image.Image:
+    """Apply EXIF orientation only when present and return an RGB PIL image."""
+    exif_orientation = img.getexif().get(274, 1)
+    if exif_orientation in range(2, 9):
+        img = ImageOps.exif_transpose(img)
+    return img if img.mode == "RGB" else img.convert("RGB")
 
 
 def _extract_tabular_row(quality: QualityFeatures) -> np.ndarray:
@@ -58,20 +67,17 @@ def draw_box_preview(rgb: Image.Image, box: Box | None) -> Image.Image:
     return canvas
 
 
-def preprocess_pil_image(
-    img: Image.Image,
+def crop_model_input(
+    rgb: Image.Image,
     *,
     prep_cfg: Config,
     box: Box | None = None,
     det_conf: float = 0.0,
     num_detections: int = 0,
     force_path_b: bool = False,
-) -> PreprocessedFrame:
-    """Apply Stage 1-consistent Path_A / Path_B geometry and quality extraction."""
-    rgb = ImageOps.exif_transpose(img).convert("RGB")
+) -> tuple[Image.Image, str, bool, Box | None, float, int]:
+    """Compute Stage 1 Path_A/Path_B 384x384 RGB input without quality/preview overhead."""
     geom = prep_cfg.geometry
-    feat_cfg = prep_cfg.features
-
     use_path_a = (
         not force_path_b
         and box is not None
@@ -88,23 +94,31 @@ def preprocess_pil_image(
             mode=geom.resize_mode.path_a,
             pad_value=geom.pad_value,
         )
-        route = "Path_A"
-        active_box: Box | None = box
-        active_conf = float(det_conf)
-        active_dets = max(1, int(num_detections))
-    else:
-        stripped = strip_bottom(rgb, geom.path_b_bottom_strip)
-        letterbox_384 = resize_square(
-            stripped,
-            geom.output_size,
-            mode=geom.resize_mode.path_b,
-            pad_value=geom.pad_value,
-        )
-        route = "Path_B"
-        active_box = None
-        active_conf = 0.0
-        active_dets = 0
+        return letterbox_384, "Path_A", True, box, float(det_conf), max(1, int(num_detections))
 
+    stripped = strip_bottom(rgb, geom.path_b_bottom_strip)
+    letterbox_384 = resize_square(
+        stripped,
+        geom.output_size,
+        mode=geom.resize_mode.path_b,
+        pad_value=geom.pad_value,
+    )
+    return letterbox_384, "Path_B", False, None, 0.0, 0
+
+
+def build_preprocessed_frame(
+    rgb: Image.Image,
+    *,
+    prep_cfg: Config,
+    letterbox_384: Image.Image,
+    route: str,
+    use_path_a: bool,
+    active_box: Box | None,
+    active_conf: float,
+    active_dets: int,
+) -> PreprocessedFrame:
+    """Compute quality features, tabular vector, and box preview on CPU."""
+    feat_cfg = prep_cfg.features
     quality = compute_quality_features(
         rgb,
         box=active_box,
@@ -131,14 +145,44 @@ def preprocess_pil_image(
     )
 
 
-def image_to_tensor(
+def preprocess_pil_image(
+    img: Image.Image,
+    *,
+    prep_cfg: Config,
+    box: Box | None = None,
+    det_conf: float = 0.0,
+    num_detections: int = 0,
+    force_path_b: bool = False,
+) -> PreprocessedFrame:
+    """Apply Stage 1-consistent Path_A / Path_B geometry and quality extraction."""
+    rgb = ensure_rgb(img)
+    letterbox_384, route, use_path_a, active_box, active_conf, active_dets = crop_model_input(
+        rgb,
+        prep_cfg=prep_cfg,
+        box=box,
+        det_conf=det_conf,
+        num_detections=num_detections,
+        force_path_b=force_path_b,
+    )
+    return build_preprocessed_frame(
+        rgb,
+        prep_cfg=prep_cfg,
+        letterbox_384=letterbox_384,
+        route=route,
+        use_path_a=use_path_a,
+        active_box=active_box,
+        active_conf=active_conf,
+        active_dets=active_dets,
+    )
+
+
+def _resize_chw_array(
     img_384: Image.Image,
     *,
     img_size: int,
     mean: tuple[float, float, float],
     std: tuple[float, float, float],
-) -> torch.Tensor:
-    """Convert a ``384x384`` RGB PIL image into a normalized ``(1, 3, H, W)`` float32 tensor."""
+) -> np.ndarray:
     if img_384.width != img_size or img_384.height != img_size:
         img_resized = img_384.resize((int(img_size), int(img_size)), resample=Image.BILINEAR)
     else:
@@ -148,5 +192,31 @@ def image_to_tensor(
     chw = arr.astype(np.float32).transpose(2, 0, 1) / 255.0
     mean_arr = np.asarray(mean, dtype=np.float32).reshape(3, 1, 1)
     std_arr = np.asarray(std, dtype=np.float32).reshape(3, 1, 1)
-    normed = (chw - mean_arr) / std_arr
+    return (chw - mean_arr) / std_arr
+
+
+def image_to_tensor(
+    img_384: Image.Image,
+    *,
+    img_size: int,
+    mean: tuple[float, float, float],
+    std: tuple[float, float, float],
+) -> torch.Tensor:
+    """Convert a ``384x384`` RGB PIL image into a normalized ``(1, 3, H, W)`` float32 tensor."""
+    normed = _resize_chw_array(img_384, img_size=img_size, mean=mean, std=std)
     return torch.from_numpy(np.ascontiguousarray(normed)).unsqueeze(0)
+
+
+def images_to_batch_tensor(
+    images_384: Sequence[Image.Image],
+    *,
+    img_size: int,
+    mean: tuple[float, float, float],
+    std: tuple[float, float, float],
+) -> torch.Tensor:
+    """Convert a sequence of ``384x384`` RGB images into a normalized ``(N, 3, H, W)`` tensor."""
+    arrays = [
+        _resize_chw_array(img_384, img_size=img_size, mean=mean, std=std)
+        for img_384 in images_384
+    ]
+    return torch.from_numpy(np.ascontiguousarray(np.stack(arrays, axis=0)))

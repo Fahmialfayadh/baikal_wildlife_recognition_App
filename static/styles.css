@@ -568,6 +568,13 @@ body {
   margin-top: var(--space-12);
 }
 
+.loading-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .skeleton-bar {
   height: 96px;
   border-radius: var(--radius);

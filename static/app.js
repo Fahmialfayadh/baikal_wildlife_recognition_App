@@ -10,6 +10,7 @@ const examplesGrid = document.getElementById("examplesGrid");
 const examplesClose = document.getElementById("examplesClose");
 
 const loadingSkeleton = document.getElementById("loadingSkeleton");
+const loadingMessage = document.getElementById("loadingMessage");
 const stageResults = document.getElementById("stageResults");
 const probList = document.getElementById("probList");
 const summaryTable = document.getElementById("summaryTable");
@@ -342,6 +343,7 @@ predictBtn.addEventListener("click", async () => {
   errorBanner.hidden = true;
   stageResults.hidden = true;
   loadingSkeleton.hidden = false;
+  loadingMessage.textContent = "Mengirim gambar dan menyiapkan inferensi...";
   predictBtn.disabled = true;
 
   const form = new FormData();
@@ -351,33 +353,69 @@ predictBtn.addEventListener("click", async () => {
   form.append("lite_mode", configState.lite);
 
   try {
-    const resp = await fetch("/api/predict", { method: "POST", body: form });
-    const payload = await resp.json();
-    if (!resp.ok) {
-      const detail = payload.detail || "Inferensi gagal dijalankan.";
-      const authAdvice = "Authenticate with a Hugging Face token for more quota";
-      const authAdviceIndex = detail.indexOf(authAdvice);
-      if (resp.status === 429 && authAdviceIndex >= 0) {
-        const quotaMessage = detail.slice(0, authAdviceIndex).trim();
-        loadingSkeleton.hidden = true;
-        const loginLink = document.createElement("a");
-        loginLink.href = "/login/huggingface?_target_url=/";
-        loginLink.target = "_blank";
-        loginLink.rel = "noopener";
-        loginLink.textContent = "Masuk dengan HF (opsional), lalu coba lagi";
-        errorBanner.replaceChildren(
-          document.createTextNode(`${quotaMessage} `),
-          loginLink,
-        );
-        errorBanner.hidden = false;
-        return;
-      }
-      throw new Error(detail);
+    const resp = await fetch("/api/predict/stream", { method: "POST", body: form });
+    if (!resp.ok || !resp.body) {
+      const text = await resp.text();
+      let detail = text;
+      try { detail = JSON.parse(text).detail || text; } catch { /* plain text */ }
+      const error = new Error(detail || `Server mengembalikan HTTP ${resp.status}.`);
+      error.status = resp.status;
+      throw error;
     }
-    renderResults(payload);
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finished = false;
+    const processEventLine = (line) => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line);
+      if (event.type === "status") {
+        loadingMessage.textContent = event.message || "Inferensi sedang diproses...";
+      } else if (event.type === "result") {
+        renderResults(event.data);
+        finished = true;
+      } else if (event.type === "error") {
+        const error = new Error(event.detail || `Server mengembalikan HTTP ${event.status}.`);
+        error.status = event.status;
+        throw error;
+      }
+    };
+
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        processEventLine(buffer);
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        processEventLine(line);
+        if (finished) break;
+      }
+    }
+    if (!finished) throw new Error("Koneksi ke server terputus sebelum hasil diterima.");
   } catch (err) {
     loadingSkeleton.hidden = true;
-    errorBanner.textContent = err.message;
+    const authAdvice = "Authenticate with a Hugging Face token for more quota";
+    const authAdviceIndex = err.message.indexOf(authAdvice);
+    if (err.status === 429 && authAdviceIndex >= 0) {
+      const quotaMessage = err.message.slice(0, authAdviceIndex).trim();
+      const loginLink = document.createElement("a");
+      loginLink.href = "/login/huggingface?_target_url=/";
+      loginLink.target = "_blank";
+      loginLink.rel = "noopener";
+      loginLink.textContent = "Masuk dengan HF (opsional), lalu coba lagi";
+      errorBanner.replaceChildren(
+        document.createTextNode(`${quotaMessage} `),
+        loginLink,
+      );
+    } else {
+      errorBanner.textContent = err.message;
+    }
     errorBanner.hidden = false;
   } finally {
     predictBtn.disabled = selectedFiles.length === 0;
