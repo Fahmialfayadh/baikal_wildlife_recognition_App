@@ -29,6 +29,6 @@ USER user
 EXPOSE 7860
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD-SHELL curl --fail "http://localhost:$${PORT:-7860}/health" || exit 1
+    CMD curl --fail "http://localhost:${PORT:-7860}/health" || exit 1
 
 CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port ${PORT:-7860}"]
