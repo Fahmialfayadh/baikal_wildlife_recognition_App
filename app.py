@@ -416,6 +416,10 @@ else:
 def _prediction_context(request: Request) -> zerogpu_context.ZeroGPUContext:
     base_ctx = zerogpu_context.get()
     headers = dict(base_ctx.headers or {})
+    request_ip_token = request.headers.get("x-ip-token")
+    if request_ip_token:
+        headers["x-ip-token"] = request_ip_token
+
     try:
         oauth_token = require_oauth_token(request)
     except HTTPException as exc:
