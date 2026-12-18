@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
+from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth
 from gradio.utils import get_space
 from PIL import Image, ImageOps
 from spaces.zero import context as zerogpu_context
@@ -419,14 +419,6 @@ def _prediction_context(request: Request) -> zerogpu_context.ZeroGPUContext:
     request_ip_token = request.headers.get("x-ip-token")
     if request_ip_token:
         headers["x-ip-token"] = request_ip_token
-
-    try:
-        oauth_token = require_oauth_token(request)
-    except HTTPException as exc:
-        if exc.status_code != 401:
-            raise
-    else:
-        headers["x-ip-token"] = oauth_token
 
     return zerogpu_context.ZeroGPUContext(
         log_emitter=base_ctx.log_emitter,
