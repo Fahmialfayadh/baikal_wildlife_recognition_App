@@ -22,7 +22,7 @@ const stageDetailPane = document.getElementById("stageDetailPane");
 const rulesSearch = document.getElementById("rulesSearch");
 const rulesTableBody = document.getElementById("rulesTableBody");
 
-const configState = { routing: "auto", aggregation: "fuzzy", lite: "false" };
+const configState = { routing: "path_b", aggregation: "fuzzy", lite: "false" };
 let selectedFiles = [];
 let pipelineData = null;
 let cachedRules = [];

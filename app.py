@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import os
 import sys
 import time
@@ -21,9 +22,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
-from spaces.zero.errors import ZeroGPUClientError, ZeroGPUQuotaExceeded
+from spaces.zero.errors import ZeroGPUClientError, ZeroGPUQuotaExceeded, ZeroGPUTaskAborted
 
 REPO_ROOT = Path(__file__).resolve().parent
+LOGGER = logging.getLogger(__name__)
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -393,7 +395,7 @@ app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
 @app.post("/api/predict")
 async def predict(
     files: list[UploadFile] = File(...),
-    routing_mode: str = Form("auto"),
+    routing_mode: str = Form("path_b"),
     aggregation_mode: str = Form("fuzzy"),
     lite_mode: bool = Form(False),
     boxes_json: str | None = Form(None),
@@ -444,6 +446,14 @@ async def predict(
         )
     except ZeroGPUQuotaExceeded as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ZeroGPUTaskAborted as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                "ZeroGPU menghentikan prediksi sebelum selesai. "
+                "Mode Otomatis menjalankan MegaDetector; pilih Full frame untuk melewatinya."
+            ),
+        ) from exc
     except ZeroGPUClientError as exc:
         if str(exc).casefold() == "expired zerogpu proxy token":
             raise HTTPException(

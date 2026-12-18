@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -14,6 +16,7 @@ from src.deploy.model_loader import ModelBundle
 from src.deploy.preprocessing import PreprocessedFrame, image_to_tensor, preprocess_pil_image
 from src.stage3.aggregation import SimpleSequenceAggregator
 
+LOGGER = logging.getLogger(__name__)
 RARE_SPECIES: frozenset[str] = frozenset({"wolf", "lynx", "badger", "hare"})
 
 
@@ -64,8 +67,11 @@ def _infer_single_frame(
     force_path_b: bool,
     box: Box | None,
     det_conf: float,
+    frame_index: int,
+    frame_count: int,
     num_detections: int = 0,
 ) -> tuple[FrameInferenceResult, dict[str, np.ndarray]]:
+    stage_started = time.perf_counter()
     prep = preprocess_pil_image(
         img,
         prep_cfg=bundle.prep_cfg,
@@ -74,23 +80,43 @@ def _infer_single_frame(
         num_detections=num_detections,
         force_path_b=force_path_b,
     )
+    LOGGER.info(
+        "Frame %d/%d preprocessing completed in %.1f ms",
+        frame_index,
+        frame_count,
+        (time.perf_counter() - stage_started) * 1000.0,
+    )
 
     frame_item: dict[str, np.ndarray] = {}
     with torch.no_grad():
+        stage_started = time.perf_counter()
         mean_a, std_a = bundle.m2a_norm
         t_a = image_to_tensor(
             prep.letterbox_384, img_size=bundle.m2a_img_size, mean=mean_a, std=std_a
         ).to(bundle.device)
         logits_dl1 = bundle.m2a_model(t_a).squeeze(0).cpu().numpy().astype(np.float64)
         frame_item["logits_dl1"] = logits_dl1
+        LOGGER.info(
+            "Frame %d/%d ConvNeXt inference completed in %.1f ms",
+            frame_index,
+            frame_count,
+            (time.perf_counter() - stage_started) * 1000.0,
+        )
 
         if not bundle.lite_mode and bundle.m2b_model is not None and bundle.m2b_norm is not None:
+            stage_started = time.perf_counter()
             mean_b, std_b = bundle.m2b_norm
             t_b = image_to_tensor(
                 prep.letterbox_384, img_size=bundle.m2b_img_size, mean=mean_b, std=std_b
             ).to(bundle.device)
             logits_dl2 = bundle.m2b_model(t_b).squeeze(0).cpu().numpy().astype(np.float64)
             frame_item["logits_dl2"] = logits_dl2
+            LOGGER.info(
+                "Frame %d/%d DINOv2 classifier inference completed in %.1f ms",
+                frame_index,
+                frame_count,
+                (time.perf_counter() - stage_started) * 1000.0,
+            )
 
         if (
             not bundle.lite_mode
@@ -100,6 +126,7 @@ def _infer_single_frame(
             and bundle.m1_pca is not None
             and bundle.m1_xgb is not None
         ):
+            stage_started = time.perf_counter()
             mean_m1, std_m1 = bundle.m1_norm
             if bundle.m2b_norm == bundle.m1_norm and bundle.m2b_img_size == bundle.m1_img_size:
                 t_m1 = t_b
@@ -113,6 +140,12 @@ def _infer_single_frame(
             x_m1 = np.hstack([emb_pca, prep.tabular_vector.reshape(1, -1)]).astype(np.float32)
             probs_xgb = np.asarray(bundle.m1_xgb.predict_proba(x_m1)[0], dtype=np.float64)
             frame_item["probs_xgb"] = probs_xgb
+            LOGGER.info(
+                "Frame %d/%d XGBoost feature and classifier inference completed in %.1f ms",
+                frame_index,
+                frame_count,
+                (time.perf_counter() - stage_started) * 1000.0,
+            )
 
     calibrated = aggregator.calibrate_frame_row(frame_item)
     model_probs: dict[str, np.ndarray] = {}
@@ -172,9 +205,17 @@ def predict_frames(
             num_dets = 1 if box is not None else 0
             frame_force_b = False
         elif bundle.detector is not None:
+            stage_started = time.perf_counter()
+            LOGGER.info("Frame %d/%d running MegaDetector", idx + 1, total)
             det = bundle.detector.detect(img, conf_floor=conf_floor)
             box, det_conf, num_dets = det.box, det.conf, det.num_detections
             frame_force_b = False
+            LOGGER.info(
+                "Frame %d/%d MegaDetector completed in %.1f ms",
+                idx + 1,
+                total,
+                (time.perf_counter() - stage_started) * 1000.0,
+            )
         else:
             box, det_conf, num_dets, frame_force_b = None, 0.0, 0, True
 
@@ -186,6 +227,8 @@ def predict_frames(
             force_path_b=frame_force_b,
             box=box,
             det_conf=det_conf,
+            frame_index=idx + 1,
+            frame_count=total,
             num_detections=num_dets,
         )
         frame_results.append(res)
