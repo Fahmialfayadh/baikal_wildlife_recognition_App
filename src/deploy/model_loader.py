@@ -29,7 +29,7 @@ DEFAULT_TEMP_B = 2.0782
 
 @dataclass
 class GPUModelBundle:
-    """PyTorch CUDA-side Stage 1 detector and Stage 2 neural networks."""
+    """Stage 1 detector and Stage 2 neural networks loaded on the selected device."""
 
     classes: tuple[str, ...]
     prep_cfg: Config
@@ -49,7 +49,7 @@ class GPUModelBundle:
 
 @dataclass
 class CPUModelBundle:
-    """CPU-side calibration, PCA/XGBoost head, and metadata kept outside ZeroGPU."""
+    """CPU-side calibration, PCA/XGBoost head, and metadata."""
 
     classes: tuple[str, ...]
     prep_cfg: Config
@@ -95,8 +95,14 @@ class ModelBundle:
 
 def _resolve_device(device: str) -> str:
     if device == "auto":
-        if os.environ.get("SPACES_ZERO_GPU", "").strip().lower() in {"1", "t", "true"}:
+        configured_device = os.environ.get("BAIKAL_DEVICE", "auto").strip().lower()
+        if configured_device == "cpu":
+            return "cpu"
+        if configured_device == "cuda":
             return "cuda"
+        if configured_device != "auto":
+            raise ValueError("BAIKAL_DEVICE harus berupa 'auto', 'cpu', atau 'cuda'.")
+
         return "cuda" if torch.cuda.is_available() else "cpu"
     return device
 
@@ -146,7 +152,7 @@ def load_gpu_bundle(
     lite_mode: bool | None = None,
     load_detector: bool = True,
 ) -> GPUModelBundle:
-    """Load only PyTorch neural models onto the target device (ZeroGPU-packable)."""
+    """Load PyTorch neural models onto the target device."""
     root, prep_cfg, stage2_cfg = _resolve_configs(repo_root)
     classes = tuple(stage2_cfg["classes"])
     resolved_device = _resolve_device(device)

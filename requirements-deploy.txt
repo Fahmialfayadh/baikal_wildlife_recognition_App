@@ -1,4 +1,4 @@
-# Deployment dependencies (torch & torchvision installed via CPU or target CUDA index URL).
+# Deployment dependencies; Dockerfile installs CPU-only torch and torchvision.
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
@@ -12,9 +12,8 @@ Pillow>=10.0
 PyYAML>=6.0
 gdown>=5.2
 huggingface_hub>=0.25
-spaces>=0.53.0
 ultralytics>=8.3
 opencv-python-headless>=4.9
 matplotlib>=3.8
 seaborn>=0.13
-gradio[oauth]>=6.33.1
+gradio>=6.33.1

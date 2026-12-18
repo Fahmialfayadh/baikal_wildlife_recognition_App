@@ -358,9 +358,7 @@ predictBtn.addEventListener("click", async () => {
       const text = await resp.text();
       let detail = text;
       try { detail = JSON.parse(text).detail || text; } catch { /* plain text */ }
-      const error = new Error(detail || `Server mengembalikan HTTP ${resp.status}.`);
-      error.status = resp.status;
-      throw error;
+      throw new Error(detail || `Server mengembalikan HTTP ${resp.status}.`);
     }
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
@@ -375,9 +373,7 @@ predictBtn.addEventListener("click", async () => {
         renderResults(event.data);
         finished = true;
       } else if (event.type === "error") {
-        const error = new Error(event.detail || `Server mengembalikan HTTP ${event.status}.`);
-        error.status = event.status;
-        throw error;
+        throw new Error(event.detail || `Server mengembalikan HTTP ${event.status}.`);
       }
     };
 
@@ -400,22 +396,7 @@ predictBtn.addEventListener("click", async () => {
     if (!finished) throw new Error("Koneksi ke server terputus sebelum hasil diterima.");
   } catch (err) {
     loadingSkeleton.hidden = true;
-    const authAdvice = "Authenticate with a Hugging Face token for more quota";
-    const authAdviceIndex = err.message.indexOf(authAdvice);
-    if (err.status === 429 && authAdviceIndex >= 0) {
-      const quotaMessage = err.message.slice(0, authAdviceIndex).trim();
-      const loginLink = document.createElement("a");
-      loginLink.href = "/login/huggingface?_target_url=/";
-      loginLink.target = "_blank";
-      loginLink.rel = "noopener";
-      loginLink.textContent = "Masuk dengan HF (opsional), lalu coba lagi";
-      errorBanner.replaceChildren(
-        document.createTextNode(`${quotaMessage} `),
-        loginLink,
-      );
-    } else {
-      errorBanner.textContent = err.message;
-    }
+    errorBanner.textContent = err.message;
     errorBanner.hidden = false;
   } finally {
     predictBtn.disabled = selectedFiles.length === 0;

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import io
 import json
 import logging
@@ -15,29 +14,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Callable
 
-import spaces
 import gradio as gr
 import numpy as np
 import yaml
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
-from gradio.utils import get_space
 from PIL import Image
-from spaces.zero import context as zerogpu_context
-from spaces.zero.errors import (
-    ZeroGPUClientError,
-    ZeroGPUIllegalDuration,
-    ZeroGPUPendingCreditsExceeded,
-    ZeroGPUQueueTimeout,
-    ZeroGPUQuotaExceeded,
-    ZeroGPUTaskAborted,
-    ZeroGPUTaskException,
-)
-from starlette.middleware.sessions import SessionMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger(__name__)
@@ -106,13 +91,6 @@ class _AppState:
 
 
 STATE = _AppState()
-
-# Load CUDA neural models on the main thread at module import time so ZeroGPU's
-# TorchFunctionMode tracks every tensor before ZeroGPUMiddleware runs zerogpu_startup()
-# -> torch.pack() during ASGI lifespan.startup. CPU-only XGBoost/Fuzzy stay deferred.
-if not SKIP_PRELOAD:
-    STATE.get_gpu_bundle(lite_mode=DEFAULT_LITE_MODE)
-
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -284,15 +262,8 @@ async def pipeline_info() -> dict[str, Any]:
     }
 
 
-def _gpu_forward_duration(gpu_payload: dict[str, Any]) -> int:
-    items = gpu_payload.get("raw_images") or gpu_payload.get("crops_384") or []
-    frame_count = len(items) if isinstance(items, list) else 1
-    return min(60, max(10, 8 + 2 * frame_count))
-
-
-@spaces.GPU(duration=_gpu_forward_duration)
 def _run_gpu_forward(gpu_payload: dict[str, Any]) -> dict[str, Any]:
-    """Run ONLY PyTorch CUDA models (detector + Stage 2 neural networks) inside ZeroGPU."""
+    """Run the detector and Stage 2 neural networks on the configured device."""
     gpu_bundle = STATE.get_gpu_bundle()
     lite_mode = bool(gpu_payload.get("lite_mode", False))
     use_detector = bool(gpu_payload.get("use_detector", False))
@@ -441,7 +412,7 @@ def _execute_prediction(
                 )
             )
         if status_cb is not None:
-            status_cb("Menjalankan inferensi model pada GPU...")
+            status_cb("Menjalankan inferensi model...")
         gpu_res = _run_gpu_forward({
             "use_detector": False,
             "lite_mode": lite_mode,
@@ -550,7 +521,7 @@ def _execute_prediction(
 
 
 def run_gpu_prediction(payload: dict[str, Any]) -> dict[str, Any]:
-    """Gradio-compatible JSON entrypoint delegating GPU work cleanly to _run_gpu_forward."""
+    """Gradio-compatible JSON entrypoint for model inference."""
     if not isinstance(payload, dict):
         raise ValueError("Payload prediksi harus berupa objek.")
 
@@ -589,7 +560,7 @@ def run_gpu_prediction(payload: dict[str, Any]) -> dict[str, Any]:
 with gr.Blocks() as demo:
     gpu_payload = gr.JSON(label="Inference payload")
     gpu_result = gr.JSON(label="Inference result")
-    gr.Button("Run inference on ZeroGPU").click(
+    gr.Button("Run inference").click(
         fn=run_gpu_prediction,
         inputs=gpu_payload,
         outputs=gpu_result,
@@ -597,50 +568,7 @@ with gr.Blocks() as demo:
     )
 
 
-@app.get("/_gpu/login/huggingface", include_in_schema=False)
-async def legacy_login_redirect(request: Request) -> RedirectResponse:
-    target = "/login/huggingface"
-    if request.url.query:
-        target = f"{target}?{request.url.query}"
-    return RedirectResponse(target)
-
-
 app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
-
-if get_space() is not None:
-    attach_oauth(app)
-else:
-    oauth_session_secret = hashlib.sha256(
-        f"{OAUTH_CLIENT_SECRET or ''}-v4".encode("utf-8")
-    ).hexdigest()
-    app.add_middleware(
-        SessionMiddleware,
-        secret_key=oauth_session_secret,
-        same_site="none",
-        https_only=True,
-    )
-
-
-def _prediction_context(request: Request) -> zerogpu_context.ZeroGPUContext:
-    base_ctx = zerogpu_context.get()
-    headers = dict(base_ctx.headers or {})
-    try:
-        oauth_token = require_oauth_token(request)
-    except HTTPException as exc:
-        if exc.status_code != 401:
-            raise
-    else:
-        headers["x-ip-token"] = oauth_token
-
-    return zerogpu_context.ZeroGPUContext(
-        log_emitter=base_ctx.log_emitter,
-        worker_contextualizer=base_ctx.worker_contextualizer,
-        disconnect_detector=base_ctx.disconnect_detector,
-        connection_state=base_ctx.connection_state,
-        server_ports=base_ctx.server_ports,
-        headers=headers,
-    )
-
 
 async def _read_validated_uploads(
     files: list[UploadFile],
@@ -683,34 +611,12 @@ async def _read_validated_uploads(
 def _map_prediction_error(exc: Exception) -> tuple[int, str]:
     if isinstance(exc, ValueError):
         return 400, str(exc)
-    if isinstance(exc, (ZeroGPUQuotaExceeded, ZeroGPUPendingCreditsExceeded)):
-        return 429, str(exc)
-    if isinstance(exc, ZeroGPUIllegalDuration):
-        return 400, str(exc)
-    if isinstance(exc, ZeroGPUQueueTimeout):
-        return 503, str(exc)
-    if isinstance(exc, ZeroGPUTaskAborted):
-        return 504, "Worker ZeroGPU terhenti sebelum selesai. Silakan coba lagi."
-    if isinstance(exc, ZeroGPUTaskException):
-        inner = getattr(exc, "exception", None)
-        if isinstance(inner, ValueError):
-            return 400, str(inner)
-        LOGGER.exception("ZeroGPU worker exception: %s", exc.detail.get("traceback", exc))
-        return 500, f"Kesalahan saat inferensi GPU: {inner or exc}"
-    if isinstance(exc, ZeroGPUClientError):
-        if str(exc).casefold() == "expired zerogpu proxy token":
-            return (
-                401,
-                "Sesi ZeroGPU kedaluwarsa. Muat ulang halaman, pilih gambar lagi, lalu coba kembali.",
-            )
-        return 503, str(exc)
     LOGGER.exception("Unexpected prediction error")
     return 500, str(exc) or "Inferensi gagal dijalankan."
 
 
 @app.post("/api/predict")
 async def predict(
-    request: Request,
     files: list[UploadFile] = File(...),
     routing_mode: str = Form("auto"),
     aggregation_mode: str = Form("fuzzy"),
@@ -718,20 +624,15 @@ async def predict(
     boxes_json: str | None = Form(None),
 ) -> dict[str, Any]:
     raw_files = await _read_validated_uploads(files, routing_mode, aggregation_mode, boxes_json)
-    prediction_ctx = _prediction_context(request)
-
-    def run_with_ctx() -> dict[str, Any]:
-        with zerogpu_context.set_context_var(prediction_ctx):
-            return _execute_prediction(
-                raw_files,
-                routing_mode=routing_mode,
-                aggregation_mode=aggregation_mode,
-                lite_mode=lite_mode,
-                boxes_json=boxes_json,
-            )
-
     try:
-        return await run_in_threadpool(run_with_ctx)
+        return await run_in_threadpool(
+            _execute_prediction,
+            raw_files,
+            routing_mode=routing_mode,
+            aggregation_mode=aggregation_mode,
+            lite_mode=lite_mode,
+            boxes_json=boxes_json,
+        )
     except Exception as exc:
         status_code, detail = _map_prediction_error(exc)
         raise HTTPException(status_code=status_code, detail=detail) from exc
@@ -750,8 +651,6 @@ async def predict_stream(
 
     loop = asyncio.get_running_loop()
     event_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-    disconnected_flag = False
-    base_ctx = _prediction_context(request)
 
     def push_event(event: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(event_queue.put_nowait, event)
@@ -759,30 +658,15 @@ async def predict_stream(
     def push_status(message: str) -> None:
         push_event({"type": "status", "message": message})
 
-    def stream_log_emitter(log: zerogpu_context.ZeroGPULog) -> None:
-        msg = log.get("message") or ""
-        if msg:
-            push_status(msg)
-
-    stream_ctx = zerogpu_context.ZeroGPUContext(
-        log_emitter=stream_log_emitter,
-        worker_contextualizer=base_ctx.worker_contextualizer,
-        disconnect_detector=lambda: disconnected_flag,
-        connection_state=base_ctx.connection_state,
-        server_ports=base_ctx.server_ports,
-        headers=base_ctx.headers,
-    )
-
     def run_with_ctx() -> dict[str, Any]:
-        with zerogpu_context.set_context_var(stream_ctx):
-            return _execute_prediction(
-                raw_files,
-                routing_mode=routing_mode,
-                aggregation_mode=aggregation_mode,
-                lite_mode=lite_mode,
-                boxes_json=boxes_json,
-                status_cb=push_status,
-            )
+        return _execute_prediction(
+            raw_files,
+            routing_mode=routing_mode,
+            aggregation_mode=aggregation_mode,
+            lite_mode=lite_mode,
+            boxes_json=boxes_json,
+            status_cb=push_status,
+        )
 
     async def worker_task() -> None:
         try:
@@ -795,13 +679,11 @@ async def predict_stream(
             await event_queue.put(None)
 
     async def event_generator():
-        nonlocal disconnected_flag
         task = asyncio.create_task(worker_task())
         try:
-            yield json.dumps({"type": "status", "message": "Menyiapkan gambar dan antrean GPU..."}) + "\n"
+            yield json.dumps({"type": "status", "message": "Menyiapkan gambar untuk inferensi..."}) + "\n"
             while True:
                 if await request.is_disconnected():
-                    disconnected_flag = True
                     break
                 try:
                     item = await asyncio.wait_for(event_queue.get(), timeout=3.0)
@@ -812,7 +694,6 @@ async def predict_stream(
                     break
                 yield json.dumps(item) + "\n"
         finally:
-            disconnected_flag = True
             if not task.done():
                 task.cancel()
 

@@ -58,7 +58,7 @@ def _letterbox_rgb(
 
 
 class AnimalDetector:
-    """Pre-fused, ZeroGPU-safe batched wrapper around ``MDV6-yolov10-e.pt``."""
+    """Pre-fused batched wrapper around ``MDV6-yolov10-e.pt``."""
 
     def __init__(
         self,
