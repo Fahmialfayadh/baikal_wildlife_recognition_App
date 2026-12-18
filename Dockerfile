@@ -4,9 +4,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BAIKAL_DEVICE=cpu \
     PORT=7860 \
-    HF_HOME=/home/user/.cache/huggingface \
-    TORCH_HOME=/home/user/.cache/torch \
-    MPLCONFIGDIR=/home/user/.cache/matplotlib
+    HF_HOME=/tmp/huggingface \
+    TORCH_HOME=/tmp/torch \
+    MPLCONFIGDIR=/tmp/matplotlib
 
 WORKDIR /app
 
