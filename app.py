@@ -31,6 +31,21 @@ from starlette.middleware.sessions import SessionMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger(__name__)
+
+
+def _zerogpu_handshake() -> None:
+    if get_space() is None:
+        return
+
+    from spaces.zero import client as zero_client
+
+    spaces.GPU(_zerogpu_handshake)
+    zero_client.startup_report()
+    LOGGER.info("ZeroGPU startup report sent.")
+
+
+_zerogpu_handshake()
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
