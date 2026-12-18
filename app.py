@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -16,13 +17,17 @@ from typing import Any
 import spaces
 import gradio as gr
 import yaml
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from gradio.oauth import OAUTH_CLIENT_SECRET, attach_oauth, require_oauth_token
+from gradio.utils import get_space
 from PIL import Image, ImageOps
+from spaces.zero import context as zerogpu_context
 from spaces.zero.errors import ZeroGPUClientError, ZeroGPUQuotaExceeded, ZeroGPUTaskAborted
+from starlette.middleware.sessions import SessionMiddleware
 
 REPO_ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger(__name__)
@@ -385,15 +390,53 @@ with gr.Blocks() as demo:
     )
 
 @app.get("/_gpu/login/huggingface", include_in_schema=False)
-async def legacy_login_redirect() -> RedirectResponse:
-    return RedirectResponse("/")
+async def legacy_oauth_login(request: Request) -> RedirectResponse:
+    target = "/login/huggingface"
+    if request.url.query:
+        target = f"{target}?{request.url.query}"
+    return RedirectResponse(target)
 
 
 app = gr.mount_gradio_app(app, demo, path="/_gpu", ssr_mode=False)
 
+if get_space() is not None:
+    attach_oauth(app)
+else:
+    oauth_session_secret = hashlib.sha256(
+        f"{OAUTH_CLIENT_SECRET or ''}-v4".encode("utf-8")
+    ).hexdigest()
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=oauth_session_secret,
+        same_site="none",
+        https_only=True,
+    )
+
+
+def _prediction_context(request: Request) -> zerogpu_context.ZeroGPUContext:
+    base_ctx = zerogpu_context.get()
+    headers = dict(base_ctx.headers or {})
+    try:
+        oauth_token = require_oauth_token(request)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+    else:
+        headers["x-ip-token"] = oauth_token
+
+    return zerogpu_context.ZeroGPUContext(
+        log_emitter=base_ctx.log_emitter,
+        worker_contextualizer=base_ctx.worker_contextualizer,
+        disconnect_detector=base_ctx.disconnect_detector,
+        connection_state=base_ctx.connection_state,
+        server_ports=base_ctx.server_ports,
+        headers=headers,
+    )
+
 
 @app.post("/api/predict")
 async def predict(
+    request: Request,
     files: list[UploadFile] = File(...),
     routing_mode: str = Form("path_b"),
     aggregation_mode: str = Form("fuzzy"),
@@ -406,6 +449,8 @@ async def predict(
         raise HTTPException(status_code=400, detail=f"routing_mode tidak valid: {routing_mode}")
     if aggregation_mode not in {"fuzzy", "simple"}:
         raise HTTPException(status_code=400, detail=f"aggregation_mode tidak valid: {aggregation_mode}")
+
+    prediction_ctx = _prediction_context(request)
 
     image_payloads: list[dict[str, str]] = []
     for upload in files:
@@ -433,17 +478,20 @@ async def predict(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    payload = {
+        "files": image_payloads,
+        "routing_mode": routing_mode,
+        "aggregation_mode": aggregation_mode,
+        "lite_mode": lite_mode,
+        "boxes_json": boxes_json,
+    }
+
+    def run_with_context() -> dict[str, Any]:
+        with zerogpu_context.set_context_var(prediction_ctx):
+            return run_gpu_prediction(payload)
+
     try:
-        return await run_in_threadpool(
-            run_gpu_prediction,
-            {
-                "files": image_payloads,
-                "routing_mode": routing_mode,
-                "aggregation_mode": aggregation_mode,
-                "lite_mode": lite_mode,
-                "boxes_json": boxes_json,
-            }
-        )
+        return await run_in_threadpool(run_with_context)
     except ZeroGPUQuotaExceeded as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except ZeroGPUTaskAborted as exc:

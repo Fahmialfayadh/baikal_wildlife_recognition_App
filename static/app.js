@@ -359,7 +359,26 @@ predictBtn.addEventListener("click", async () => {
     } catch {
       payload = { detail: responseText || `Server mengembalikan HTTP ${resp.status}.` };
     }
-    if (!resp.ok) throw new Error(payload.detail || `Server mengembalikan HTTP ${resp.status}.`);
+    if (!resp.ok) {
+      const detail = payload.detail || `Server mengembalikan HTTP ${resp.status}.`;
+      const authAdvice = "Authenticate with a Hugging Face token for more quota";
+      if (resp.status === 429) {
+        const quotaMessage = detail.replace(authAdvice, "").trim() || detail;
+        loadingSkeleton.hidden = true;
+        const loginLink = document.createElement("a");
+        loginLink.href = "/login/huggingface?_target_url=/";
+        loginLink.target = "_blank";
+        loginLink.rel = "noopener";
+        loginLink.textContent = "Masuk dengan HF (opsional), lalu coba lagi";
+        errorBanner.replaceChildren(
+          document.createTextNode(`${quotaMessage} `),
+          loginLink,
+        );
+        errorBanner.hidden = false;
+        return;
+      }
+      throw new Error(detail);
+    }
     renderResults(payload);
   } catch (err) {
     loadingSkeleton.hidden = true;
